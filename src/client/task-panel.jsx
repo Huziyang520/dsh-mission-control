@@ -156,6 +156,19 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
     void patchPrefs({ presets: next })
   }
 
+  // Save edits back to the selected custom preset (the old flow only had
+  // 「新增预设」, so a modified preset could never be saved in place).
+  const updateSelectedPreset = () => {
+    const current = customPresets.find(preset => preset.id === form.presetId)
+    if (!current) return
+    const frozen = toPresetForm(form)
+    if (!frozen.ok) { setPresetFeedback({ kind: 'bad', text: frozen.message }); return }
+    const next = customPresets.map(preset => preset.id === current.id ? { ...preset, form: frozen.form } : preset)
+    setCustomPresets(next)
+    setPresetFeedback({ kind: 'ok', text: t('panel.preset.updated') })
+    void patchPrefs({ presets: next })
+  }
+
   const startPanelDrag = (event) => {
     if (event.button !== 0) return
     if (event.target && typeof event.target.closest === 'function' && event.target.closest('button')) return
@@ -220,6 +233,10 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
                 onClick={() => deletePreset(preset.id)}><CloseIcon size={11} /></button>
             </span>
           ))}
+          {customPresets.some(preset => preset.id === form.presetId) && (
+            <button type="button" className="mc-preset mc-preset-update" title={t('panel.preset.updateHint')}
+              onClick={updateSelectedPreset}>{t('panel.preset.update')}</button>
+          )}
           <button type="button" className="mc-preset mc-preset-add" onClick={beginPresetSave}><PlusIcon size={11} />{t('panel.preset.add')}</button>
         </div>
         {showPresetSave && (

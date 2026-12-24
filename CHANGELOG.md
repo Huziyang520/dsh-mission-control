@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.8 — 2026-12-24
+
+- Save edits to a custom preset: selecting a custom preset now shows a 保存修改 button that writes the current form back to that preset (previously only 新增预设 existed, so an edited preset could not be saved).
+
 ## 1.3.7 — 2026-12-24
 
 - Fix the configure dialog being unusable after the dock drag was added: the dialog is portaled to `document.body`, but React still bubbled its pointer events through the dock root, so any pointerdown inside an input ran `startDockDrag` (`preventDefault` blocked focus → couldn't type; `setPointerCapture` made the dock jump and hijacked the dialog's own drag). The dock drag now ignores events whose DOM target is not inside the dock, and the dialog backdrop stops propagation.
