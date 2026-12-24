@@ -298,9 +298,23 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  /** False once the transcript's last turn boundary is a `turn/end`. */
+  function hasOpenTurn(session) {
+    const events = session?.snapshotEvents?.()
+    if (!Array.isArray(events)) return true
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const type = events[index]?.type
+      if (type === 'turn/end') return false
+      if (type === 'turn/start') return true
+    }
+    return true
+  }
+
   function sendSteer(sessionId, text) {
     const agent = getAgent(sessionId)
     if (!agent || agent.status !== 'running') return false
+    const session = agent.session ?? getSession(sessionId)
+    if (session && !hasOpenTurn(session)) return false
     try {
       agent.steer(pluginMessage(text))
       return true
@@ -318,6 +332,15 @@ export function apply(ctx, config = {}) {
     if (!event || event.status !== 'pending') return
 
     if (task.phase !== 'running') {
+      event.status = 'skipped'
+      store.save()
+      return
+    }
+    // The timer may be due in the same tick that the turn reaches `turn/end`.
+    // Snapshot state is authoritative: once the last turn boundary is an end,
+    // a late wake-up must not inject a report steer after the task is over.
+    const liveSession = getSession(sessionId)
+    if (liveSession && !hasOpenTurn(liveSession)) {
       event.status = 'skipped'
       store.save()
       return

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.3 — 2026-12-24
+
+- Fix a late timer race: after the transcript reaches `turn/end`, a due report timer is now marked skipped instead of calling `agent.steer` and injecting a report prompt after the task already completed. Timer callbacks also verify the snapshot's last turn boundary is not `turn/end` before steering.
+
 ## 1.3.2 — 2026-12-24
 
 - New-conversation hero can fully expand the task dock (no transcript gutter means use full card width, not a 120px clamp).

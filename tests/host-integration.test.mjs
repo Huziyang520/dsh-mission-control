@@ -301,6 +301,22 @@ test('a new conversation can arm task rhythm before its real Session id exists, 
   await env.call('POST', 'task/stop', { sessionId: 's1' })
 })
 
+test('a report timer due after the last turn ended is skipped, not steered after completion', async () => {
+  const env = createEnv()
+  env.agent.status = 'running'
+  await env.call('POST', 'task', {
+    sessionId: 's1',
+    config: { limit: { mode: 'duration', minutes: 1 }, report: { mode: 'once', firstMinutes: 0.001 } },
+  })
+  env.session.append('user/message', userMessage('开始任务', 'u1'))
+  // The transcript has already reached turn/end while the timeout callback is still due.
+  env.session.events.push({ type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } }, seq: env.session.seq + 1, time: Date.now() })
+  await new Promise(resolve => setTimeout(resolve, 120))
+  assert.equal(env.agent.steers.length, 0)
+  assert.equal((await env.call('GET', 'state?sessionId=s1')).value.task.nextEvents.some(event => event.kind === 'report'), false)
+  await env.call('POST', 'task/stop', { sessionId: 's1' })
+})
+
 test('Plan-only button flow writes a Markdown file and then restores a writable preset', async () => {
   const env = createEnv()
   const permission = await env.call('POST', 'mode', { sessionId: 's1', mode: 'plan-only' })
