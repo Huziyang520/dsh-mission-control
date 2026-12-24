@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Mission Control">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#12233f"/>
+      <stop offset="1" stop-color="#284b7a"/>
+    </linearGradient>
+    <linearGradient id="sweep" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#7dd3fc" stop-opacity="0"/>
+      <stop offset="1" stop-color="#fde68a"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#bg)"/>
+  <circle cx="64" cy="60" r="37" fill="none" stroke="#7dd3fc" stroke-width="2" opacity=".24"/>
+  <circle cx="64" cy="60" r="25" fill="none" stroke="#7dd3fc" stroke-width="2" opacity=".42"/>
+  <circle cx="64" cy="60" r="13" fill="none" stroke="#7dd3fc" stroke-width="2" opacity=".72"/>
+  <path d="M64 60 94 30a42.4 42.4 0 0 1 7 30Z" fill="url(#sweep)" opacity=".62"/>
+  <path d="M64 60 98 53" stroke="#fde68a" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="64" cy="60" r="5" fill="#fef3c7"/>
+  <path d="m70 68 15 27 2-12 11-2Z" fill="#fde68a" stroke="#12233f" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M31 96h28" stroke="#bae6fd" stroke-width="4" stroke-linecap="round" opacity=".8"/>
+  <path d="M31 30h22M31 38h14" stroke="#bae6fd" stroke-width="3" stroke-linecap="round" opacity=".55"/>
+</svg>

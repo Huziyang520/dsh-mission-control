@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Mission Control",
+    "description": "Adds Answer only and Plan only session permissions, confirmed Plan files, aggregated task time limits, timed reminders, timed end, scheduled progress reports, and a non-interrupting conversation inbox.",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "任务指挥台",
+    "description": "为 DSH 增加「仅回答」「仅Plan」会话权限与 Plan 文件确认，并提供可聚合配置的任务限时、定时提醒、定时结束、定时汇报和对话收件箱。",
+    "detail": "docs/DETAIL.md"
+  }
+}
