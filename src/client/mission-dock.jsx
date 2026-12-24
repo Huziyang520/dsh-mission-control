@@ -215,7 +215,11 @@ function MissionForSession({ sessionId, t }) {
     if (event.button !== 0) return
     const closest = selector => event.target && typeof event.target.closest === 'function' ? event.target.closest(selector) : null
     if (closest('.mc-switch')) return
-    if (closest('button') && !closest('.mc-edge-open')) return
+    // A click on the expand button must stay a click: no pointer capture or
+    // preventDefault, otherwise the browser suppresses the click and the dock
+    // could only be dragged, never expanded again.
+    if (closest('.mc-edge-open')) { dragMoved.current = false; return }
+    if (closest('button')) return
     dragRef.current = { startY: event.clientY, startBottom: bottom }
     dragMoved.current = false
     try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* pointer capture unavailable */ }

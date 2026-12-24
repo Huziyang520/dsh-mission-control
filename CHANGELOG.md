@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.6 — 2026-12-24
+
+- Fix the collapsed dock expand button: the drag handler no longer captures/preventDefaults on `.mc-edge-open`, so a plain click expands again; dragging still works from the header/gutter.
+
 ## 1.3.5 — 2026-12-24
 
 - Completed tasks now switch the task rhythm **off** (`phase: 'off'`) while preserving the preset — the next message no longer silently starts a new timer.
