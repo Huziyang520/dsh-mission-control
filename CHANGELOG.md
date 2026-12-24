@@ -3,6 +3,7 @@
 ## 1.3.4 — 2026-12-24
 
 - Add the expanded dock's **取消任务** button while a task rhythm is running/paused: it ends the round and cancels the live Agent (`task/cancel`, hook reason `mission-control:manual-cancel`). The saved rhythm returns to armed and does not resume the aborted turn.
+- README: correct the Git-installed update path — re-entering the same GitHub URL in Add plugin fails with 「无法从依赖变更中确定安装了哪一个包」; use 插件 → 发现 → 更新, and back up `.state/state.json` first.
 
 ## 1.3.3 — 2026-12-24
 

@@ -23,13 +23,15 @@
 
 ### 覆盖更新（保留已有数据）
 
-**不要先删除插件**：插件状态（草稿、自定义预设、收件箱）在插件包内的 `.state/state.json`，删除插件会一起删掉。
+**不要用「添加插件」重输同一个 GitHub 地址**：已安装的是 Git 依赖，pnpm 会判定 `Already up to date`；DSH 靠「依赖变更」识别安装了哪个包，于是会报「无法从依赖变更中确定安装了哪一个包」。这不是插件损坏，profile 也会被 Host 还原，数据未被改动。
 
-要覆盖更新，直接在 DSH 的 **Plugins → Add plugin** 窗口输入框填写：
+正确做法：
 
-`https://github.com/Huziyang520/dsh-mission-control`
+1. 先备份状态：把 `C:\Users\HP\.dsh\profiles\desktop\node_modules\dsh-mission-control\.state\state.json` 复制到别处。插件状态（草稿、自定义预设、收件箱）都在这个文件里；DSH 的更新流程会先移除旧包，可能一并删掉 `.state`。
+2. 到 **插件 → 发现** 标签页找到 `dsh-mission-control`，点「更新」。
+3. 更新后把备份的 `state.json` 放回同一 `.state` 路径，刷新页面或重新打开会话。
 
-（或 `Huziyang520/dsh-mission-control`）确认覆盖同名的 `dsh-mission-control` 插件即可。不要走「删除再安装」。更新后刷新页面或重新打开会话生效，`.state` 会保留。
+如果「发现」页没有出现它：在 **Plugins → Add plugin** 里用带新提交的 Git 地址（例如 `https://github.com/Huziyang520/dsh-mission-control#f4c7841e178b3bc5f1de0a059ea154addaf9f208`）重新安装，再恢复 `.state`。
 
 ## 使用
 
