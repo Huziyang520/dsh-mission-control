@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { TaskPanel } from './task-panel.jsx'
-import { useFocusedSession, useMissionState } from './store.js'
+import { NEW_CONVERSATION_SESSION, useFocusedSession, useMissionState } from './store.js'
 import { patchPrefs, useMissionPrefs } from './prefs.js'
 import { ChevronIcon, ClockIcon, MissionIcon } from './icons.jsx'
 
@@ -220,7 +220,8 @@ function MissionForSession({ sessionId, t }) {
 
 /** Lower-left edge of the visible Conversation column; follows the active Session. */
 export function MissionDock({ t }) {
-  const sessionId = useFocusedSession()
-  if (!sessionId) return null
+  // A new conversation hero may not have a Session id yet: fall back to the
+  // placeholder so its task rhythm entry is present before the first message.
+  const sessionId = useFocusedSession() ?? NEW_CONVERSATION_SESSION
   return <MissionForSession key={sessionId} sessionId={sessionId} t={t} />
 }
