@@ -23,11 +23,12 @@ function labelFor(value, name, t) {
 function descriptionFor(value, option, t) {
   if (value === 'answer-only') return t('permission.answerOnly.desc')
   if (value === 'plan-only') return t('permission.planOnly.desc')
+  if (typeof option?.description === 'string' && option.description !== '') return option.description
   if (value === 'read-only') return t('permission.readOnly.desc')
   if (value === 'workspace-write') return t('permission.workspaceWrite.desc')
   if (value === FULL) return t('permission.fullAccess.desc')
   if (value === AUTO) return t('permission.auto.desc')
-  return option?.description || ''
+  return ''
 }
 
 function ItemIcon({ value }) {
@@ -167,17 +168,16 @@ export function PermissionControl({ ctx, sessionId, locked, useProjection, t }) 
     : { title: t('permission.fullAccess.confirmTitle'), description: t('permission.fullAccess.confirmDescription') }
 
   const items = []
-  for (const value of ['answer-only', 'plan-only']) {
-    items.push({ value, custom: true })
-  }
   for (const option of options) {
     if (!CUSTOM.includes(option.value) && option.value !== 'custom') items.push({ value: option.value, option })
+  }
+  for (const value of ['answer-only', 'plan-only']) {
+    items.push({ value, custom: true })
   }
 
   const menu = open && pos && typeof document !== 'undefined' ? createPortal(
     <div ref={menuRef} className="mc-root mc-perm-menu" role="menu" aria-label={t('permission.label')}
       style={{ left: pos.left, bottom: pos.bottom, width: pos.width }}>
-      <div className="mc-perm-menu-title">{t('permission.label')}</div>
       {items.map((entry, index) => {
         const value = entry.value
         const option = entry.option
@@ -194,13 +194,12 @@ export function PermissionControl({ ctx, sessionId, locked, useProjection, t }) 
                 <span className="mc-perm-item-title">
                   {label}
                   {badge !== undefined && <span className="mc-perm-badge">{badge}</span>}
-                  {entry.custom && <span className="mc-perm-badge mc-perm-badge-new">{t('permission.newBadge')}</span>}
                 </span>
                 {desc !== '' && <span className="mc-perm-item-desc">{desc}</span>}
               </span>
               {checked && <span className="mc-perm-check"><CheckIcon size={15} /></span>}
             </button>
-            {entry.custom && index === 1 && <div className="mc-perm-divider" />}
+            {entry.custom && index === options.filter(option => !CUSTOM.includes(option.value) && option.value !== 'custom').length && <div className="mc-perm-divider" />}
           </div>
         )
       })}

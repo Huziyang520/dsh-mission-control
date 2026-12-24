@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from './api.js'
 import { applySnapshot } from './store.js'
 import { patchPrefs, useMissionPrefs } from './prefs.js'
 import {
-  PRESETS, addReminder as addReminderToForm, defaultForm, formFromConfig, formToConfig, presetForm, toLocalInput, toPresetForm,
+  PRESETS, addReminder as addReminderToForm, defaultForm, emptyForm, formFromConfig, formToConfig, presetForm, toLocalInput, toPresetForm,
 } from './task-form.js'
 import { CloseIcon, MissionIcon, PlusIcon, TrashIcon } from './icons.jsx'
 
@@ -53,6 +53,9 @@ function TimeSpecFields({ part, onChange, t, name }) {
 
 export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
   const prefs = useMissionPrefs()
+  const panelRef = useRef(null)
+  const dragRef = useRef(null)
+  const lastDrag = useRef(null)
   const [form, setForm] = useState(() => defaultForm())
   const [customPresets, setCustomPresets] = useState([])
   const [hydrated, setHydrated] = useState(false)
@@ -61,6 +64,7 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
   const [presetFeedback, setPresetFeedback] = useState(null)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState(null)
+  const [dragged, setDragged] = useState(null)
 
   useEffect(() => {
     if (hydrated || prefs === null) return
@@ -74,6 +78,10 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
     const timer = setTimeout(() => { void patchPrefs({ draft: form }) }, 300)
     return () => clearTimeout(timer)
   }, [form, hydrated])
+
+  useEffect(() => {
+    if (dragged === null && prefs?.panelPosition) setDragged(prefs.panelPosition)
+  }, [prefs?.panelPosition, dragged])
 
   useEffect(() => {
     const onKey = (event) => { if (event.key === 'Escape') onClose() }
@@ -93,6 +101,7 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
     if (result.ok) {
       applySnapshot(sessionId, result.value)
       setFeedback({ kind: 'ok', text: result.value.task === null ? t('panel.stopped') : (result.value.task.phase === 'armed' ? t('panel.appliedArmed') : t('panel.saved')) })
+      onClose()
     } else {
       setFeedback({ kind: 'bad', text: t('panel.error', { message: result.message }) })
     }
@@ -108,6 +117,7 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
   }
 
   const reset = () => { setForm(defaultForm()); setFeedback(null) }
+  const clearForm = () => { setForm(emptyForm()); setFeedback(null) }
 
   const applyPreset = (id) => {
     const builtin = PRESETS.find(preset => preset.id === id)
@@ -144,14 +154,47 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
     void patchPrefs({ presets: next })
   }
 
+  const startPanelDrag = (event) => {
+    if (event.button !== 0) return
+    if (event.target && typeof event.target.closest === 'function' && event.target.closest('button')) return
+    const panel = panelRef.current
+    if (!panel) return
+    const rect = panel.getBoundingClientRect()
+    dragRef.current = { dx: event.clientX - rect.left, dy: event.clientY - rect.top, w: rect.width, h: rect.height }
+    lastDrag.current = { x: rect.left, y: rect.top }
+    try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* unavailable */ }
+    event.preventDefault()
+  }
+
+  const movePanelDrag = (event) => {
+    if (!dragRef.current) return
+    const { dx, dy, w, h } = dragRef.current
+    const x = Math.min(Math.max(8, event.clientX - dx), Math.max(8, window.innerWidth - w - 8))
+    const y = Math.min(Math.max(8, event.clientY - dy), Math.max(8, window.innerHeight - h - 8))
+    lastDrag.current = { x, y }
+    setDragged({ x, y })
+  }
+
+  const endPanelDrag = (event) => {
+    if (!dragRef.current) return
+    dragRef.current = null
+    try { event.currentTarget.releasePointerCapture(event.pointerId) } catch { /* unavailable */ }
+    if (lastDrag.current) void patchPrefs({ panelPosition: lastDrag.current })
+  }
+
   const width = typeof window === 'undefined' ? 720 : Math.min(760, window.innerWidth - 24)
   const left = typeof window === 'undefined' ? 24 : Math.min(Math.max(12, anchorRect?.left ?? 24), window.innerWidth - width - 12)
   const bottom = typeof window === 'undefined' ? 100 : Math.max(12, window.innerHeight - (anchorRect?.top ?? window.innerHeight - 100) + 8)
-  const style = { left, bottom, width, maxHeight: Math.min(700, Math.max(360, window.innerHeight - bottom - 16)) }
+  const style = dragged
+    ? {
+        left: dragged.x, top: dragged.y, bottom: 'auto', width,
+        maxHeight: Math.min(700, Math.max(300, (typeof window === 'undefined' ? 800 : window.innerHeight) - dragged.y - 16)),
+      }
+    : { left, bottom, width, maxHeight: Math.min(700, Math.max(360, window.innerHeight - bottom - 16)) }
 
   const panel = (
-    <div className="mc-root mc-panel" role="dialog" aria-label={t('mc.configure')} style={style}>
-      <div className="mc-panel-head">
+    <div ref={panelRef} className="mc-root mc-panel" role="dialog" aria-label={t('mc.configure')} style={style}>
+      <div className="mc-panel-head mc-panel-drag" onPointerDown={startPanelDrag} onPointerMove={movePanelDrag} onPointerUp={endPanelDrag} onPointerCancel={endPanelDrag}>
         <div className="mc-panel-head-main">
           <h3 className="mc-panel-title"><span className="mc-plan-icon"><MissionIcon size={18} /></span>{t('mc.title')} · {t('mc.configure')}</h3>
           <p className="mc-panel-sub">{t('panel.subtitle')}</p>
@@ -162,6 +205,8 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
       <div className="mc-panel-scroll">
         <div className="mc-presets">
           <span className="mc-section-title">{t('panel.presets')}</span>
+          <button type="button" className={`mc-preset${form.presetId === null ? ' mc-selected' : ''}`}
+            onClick={() => { setForm(previous => ({ ...previous, presetId: null })); setFeedback(null) }}>{t('panel.preset.none')}</button>
           {PRESETS.map(preset => (
             <button type="button" key={preset.id} className={`mc-preset${form.presetId === preset.id ? ' mc-selected' : ''}`}
               onClick={() => applyPreset(preset.id)}>{t(preset.labelKey)}</button>
@@ -283,6 +328,7 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
         {feedback !== null && <span className={`mc-feedback ${feedback.kind === 'ok' ? 'mc-ok' : 'mc-bad'}`} role="status">{feedback.text}</span>}
         <span className="mc-spacer" />
         <span className="mc-muted">{t('panel.remember')}</span>
+        <button type="button" className="mc-btn mc-btn-quiet" disabled={busy} onClick={clearForm}>{t('panel.clear')}</button>
         <button type="button" className="mc-btn mc-btn-quiet" disabled={busy} onClick={reset}>{t('panel.reset')}</button>
         <button type="button" className="mc-btn mc-btn-danger" disabled={busy} onClick={stop}>{t('panel.stop')}</button>
         <button type="button" className="mc-btn mc-btn-primary" disabled={busy} onClick={apply}>{busy ? t('panel.applying') : t('panel.apply')}</button>
@@ -290,5 +336,11 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
     </div>
   )
 
-  return typeof document !== 'undefined' ? createPortal(panel, document.body) : panel
+  if (typeof document === 'undefined') return panel
+  return createPortal(
+    <div className="mc-panel-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) onClose() }}>
+      {panel}
+    </div>,
+    document.body,
+  )
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0 — 2026-12-24
+
+- Rename the two custom permissions to 优先回答 / 优先Plan; restore the host permission menu style and only append two rows.
+- Task rhythm now starts on a genuine user message and stops on task completion; pauses during blocking questions and user pause, resumes on answer/continue/new message without losing remaining time.
+- Built-in preset names no longer contain durations; add 无预设（不保存）, standalone 清空, named custom presets.
+- Corner dock becomes a collapsible draggable vertical card (auto-collapse on narrow layouts); settings panel draggable, closes on backdrop click, collapses after Apply, and stops pointer pass-through.
+- Plan file now writes under the default workspace plans/ path reliably; each turn gets its own inline prompt directly below its answer, and choosing yes/close immediately removes only that prompt.
+
 ## 1.1.0 — 2026-12-24
 
 - Moved the task command bar out of the composer statistic row to a quiet bottom-left corner pill; the Plan confirmation strip stays in the composer dock and takes its own line only when a Plan prompt is active.

@@ -10,7 +10,7 @@ test('defaults are a valid focus preset that includes limit, reminder, end and r
   assert.equal(built.config.reminders[0].minutes, 15)
   assert.equal(built.config.end.minutes, 60)
   assert.equal(built.config.report.firstMinutes, 45)
-  assert.equal(PRESETS.length, 4)
+  assert.equal(PRESETS.length, 3)
 })
 
 test('form -> config handles disabled sections, interval report and deadline', () => {

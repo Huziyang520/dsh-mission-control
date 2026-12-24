@@ -2,7 +2,7 @@
 import { createElement } from 'react'
 import { PermissionControl } from './permission-control.jsx'
 import { MissionDock } from './mission-dock.jsx'
-import { ComposerDock } from './plan-dock.jsx'
+import { ComposerDock, PlanTurnTail } from './plan-dock.jsx'
 import { InboxOverlay } from './inbox.jsx'
 import { NS, en, zh } from './locales.js'
 import { disposePolling } from './store.js'
@@ -48,6 +48,13 @@ export function apply(ctx) {
     order: 5,
     locale: NS,
   }, DockSlot))
+
+  ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+    name: 'conversation.chat.turnTail',
+    id: 'dsh-mission-control-plan',
+    order: 9,
+    locale: NS,
+  }, PlanTurnTail))
 
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay',

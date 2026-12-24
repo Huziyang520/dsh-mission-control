@@ -45,15 +45,15 @@ const MAX_BODY_BYTES = 128 * 1024
 const MAX_INBOX = 250
 const MAX_TIMEOUT = 2_000_000_000
 
-/** Tools allowed while "仅回答" is active: read-only lookup and our own inbox tool. */
+/** Tools allowed while "优先回答" is active: read-only lookup and our own inbox tool. */
 const ANSWER_TOOLS = new Set([
   'read', 'glob', 'grep', 'web_search', 'web_fetch', 'ask_user_question', 'skill', TOOL_NAME,
 ])
-/** Tools allowed while "仅Plan" is active: no edits, no shell, no subagents. */
+/** Tools allowed while "优先Plan" is active: no edits, no shell, no subagents. */
 const PLAN_TOOLS = new Set([
   'read', 'glob', 'grep', 'web_search', 'web_fetch', 'ask_user_question', 'skill', TOOL_NAME,
 ])
-const MODE_LABEL = { 'answer-only': '仅回答', 'plan-only': '仅Plan' }
+const MODE_LABEL = { 'answer-only': '优先回答', 'plan-only': '优先Plan' }
 
 const REPORT_STEER = [
   '[Mission Control 定时汇报]',
@@ -97,7 +97,7 @@ function textOfMessage(message) {
 function modePrompt(mode) {
   if (mode === 'answer-only') {
     return [
-      '## Mission Control 会话权限：仅回答',
+      '## Mission Control 会话权限：优先回答',
       '- 只依据此前的对话与任务进展回答；不要主动继续任务、不要执行命令、不要修改任何文件。',
       '- 除非确实无法确认必要事实，否则不要调用工具；确需核实时只能使用只读查询工具。被拒绝的工具调用不要重试。',
       '- 回答尽量精简，直接给结论；不要列出后续计划，也不要询问是否继续。',
@@ -105,7 +105,7 @@ function modePrompt(mode) {
   }
   if (mode === 'plan-only') {
     return [
-      '## Mission Control 会话权限：仅Plan',
+      '## Mission Control 会话权限：优先Plan',
       '- 只读规划：禁止修改任何文件，禁止执行命令；修改类与执行类工具已被禁用。',
       '- 先澄清关键不确定项；需要用户拍板/决策的地方直接列出（若 ask_user_question 可用，可用它提问）。',
       '- 输出较短的方案摘要：目标、关键步骤、风险与待定项。不要执行。',
@@ -177,6 +177,15 @@ export function apply(ctx, config = {}) {
 
   const getSession = (sessionId) => ctx.sessions.get(sessionId)
   const getAgent = (sessionId) => ctx.agents.get(sessionId)
+  /** IDs of plugin-authored user-role messages (steer/followup prompts).
+   *  They must never count as the user's message that starts a task rhythm. */
+  const pluginMessageIds = new Set()
+  const pluginMessage = (text) => {
+    const message = makeUserMessage(text)
+    pluginMessageIds.add(message.id)
+    if (pluginMessageIds.size > 500) pluginMessageIds.delete(pluginMessageIds.values().next().value)
+    return message
+  }
 
   function readMode(session) {
     if (!session) return 'standard'
@@ -200,7 +209,7 @@ export function apply(ctx, config = {}) {
   function publicState(sessionId) {
     const session = getSession(sessionId)
     if (!session) return null
-    const entry = store.forSession(sessionId, false) ?? { task: null, inbox: [], plan: null, prePlanPreset: null }
+    const entry = store.forSession(sessionId, false) ?? { task: null, inbox: [], plans: [], pendingPlan: null, prePlanPreset: null }
     const task = entry.task
     let publicTask = null
     if (task) {
@@ -228,7 +237,7 @@ export function apply(ctx, config = {}) {
       mode: readMode(session),
       task: publicTask,
       inbox: Array.isArray(entry.inbox) ? entry.inbox : [],
-      plan: entry.plan ?? null,
+      plans: Array.isArray(entry.plans) ? entry.plans : [],
       cwd,
       defaultPlanDir: withTrailingSeparator(defaultPlanDirectory(cwd)),
     }
@@ -290,7 +299,7 @@ export function apply(ctx, config = {}) {
     const agent = getAgent(sessionId)
     if (!agent || agent.status !== 'running') return false
     try {
-      agent.steer(makeUserMessage(text))
+      agent.steer(pluginMessage(text))
       return true
     } catch (error) {
       ctx.logger?.warn?.('dsh-mission-control: steer failed: %o', error)
@@ -315,11 +324,7 @@ export function apply(ctx, config = {}) {
 
     if (event.kind === 'end') {
       event.status = 'fired'
-      task.phase = 'ended'
-      task.endedAt = now
-      allPending(sessionId, 'cancelled')
-      clearTimers(sessionId)
-      store.save()
+      finishTask(sessionId, 'timed-end')
       try {
         if (agent && agent.status === 'running') agent.cancel({ kind: 'hook', reason: 'mission-control:auto-end' })
       } catch (error) {
@@ -373,12 +378,12 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  function startTask(sessionId) {
+  function startTask(sessionId, at = Date.now()) {
     const session = getSession(sessionId)
     const entry = store.forSession(sessionId, false)
     const task = entry?.task
     if (!session || !task || task.phase !== 'armed') return
-    const now = Date.now()
+    const now = at
     const limitAt = task.config.limit === null ? null : (task.config.limit.mode === 'duration'
       ? now + task.config.limit.minutes * 60_000
       : task.config.limit.at)
@@ -396,6 +401,7 @@ export function apply(ctx, config = {}) {
     task.startedAt = now
     task.deadlineAt = schedule.limitAt
     task.endAt = schedule.endAt
+    task.finishedAt = null
     task.events = schedule.events.map(event => ({ ...event, status: 'pending' }))
     task.feasibilityChecked = false
     task.limitHit = false
@@ -404,11 +410,67 @@ export function apply(ctx, config = {}) {
     for (const event of task.events) scheduleEvent(sessionId, event)
   }
 
+  /** End the current rhythm round without continuing any timer or report.
+   *  The saved selection stays ready for the user's next genuine message. */
+  function finishTask(sessionId, reason = 'completed') {
+    const entry = store.forSession(sessionId, false)
+    const task = entry?.task
+    if (!task || (task.phase !== 'running' && task.phase !== 'paused')) return
+    clearTimers(sessionId)
+    allPending(sessionId, 'cancelled')
+    task.phase = 'armed'
+    task.finishedAt = Date.now()
+    task.startedAt = null
+    task.pausedAt = null
+    task.deadlineAt = null
+    task.endAt = null
+    task.difficulty = null
+    task.feasibilityChecked = false
+    task.limitHit = false
+    task.pendingReportAt = null
+    task.finishReason = reason
+    store.save()
+  }
+
+  function pauseTask(sessionId, reason = 'paused') {
+    const entry = store.forSession(sessionId, false)
+    const task = entry?.task
+    if (!task || task.phase !== 'running') return
+    task.phase = 'paused'
+    task.pausedAt = Date.now()
+    task.pauseReason = reason
+    clearTimers(sessionId)
+    store.save()
+  }
+
+  function resumeTask(sessionId, reason = 'resumed') {
+    const entry = store.forSession(sessionId, false)
+    const task = entry?.task
+    if (!task || task.phase !== 'paused') return
+    const now = Date.now()
+    const delta = Math.max(0, now - (task.pausedAt ?? now))
+    task.startedAt = (task.startedAt ?? now) + delta
+    if (task.deadlineAt != null) task.deadlineAt += delta
+    if (task.endAt != null) task.endAt += delta
+    for (const event of task.events ?? []) {
+      if (event.status === 'pending') event.at += delta
+    }
+    task.phase = 'running'
+    task.pausedAt = null
+    task.pauseReason = null
+    task.resumedAt = now
+    task.resumeReason = reason
+    store.save()
+    for (const event of task.events ?? []) {
+      if (event.status === 'pending') scheduleEvent(sessionId, event)
+    }
+  }
+
   function lastUserPrompt(session) {
     const events = session.snapshotEvents()
     for (let index = events.length - 1; index >= 0; index -= 1) {
       const event = events[index]
-      if (event.type === 'user/message' && event.data?.source?.kind === 'user') {
+      if (event.type === 'user/message' && event.data?.source?.kind === 'user' && !pluginMessageIds.has(event.data?.id)) {
         const text = textOfMessage(event.data)
         if (text !== '') return text
       }
@@ -418,20 +480,28 @@ export function apply(ctx, config = {}) {
 
   function restoreArmedTimersOnLoad() {
     const all = store.all()
+    let changed = false
     for (const [sessionId, entry] of Object.entries(all.sessions ?? {})) {
       const task = entry?.task
       if (!task) continue
-      if (task.phase === 'running') {
+      if (task.phase === 'running' || task.phase === 'ended') {
+        // Timers from a previous process do not resume. A new message starts a
+        // fresh round; a stale run must never fire old reminders after upgrade.
+        task.phase = task.config ? 'armed' : 'stopped'
+        task.startedAt = null
+        task.deadlineAt = null
+        task.endAt = null
+        task.difficulty = null
+        task.feasibilityChecked = false
+        task.limitHit = false
+        task.pendingReportAt = null
         for (const event of task.events ?? []) {
-          if (event.status === 'pending') scheduleEvent(sessionId, event)
+          if (event.status === 'pending') event.status = 'cancelled'
         }
-      }
-      // A running task that already passed its end time should settle at once.
-      if (task.phase === 'running') {
-        const endEvent = (task.events ?? []).find(event => event.kind === 'end' && event.status === 'pending')
-        if (endEvent && endEvent.at <= Date.now()) scheduleTimer(sessionId, `event:${endEvent.id}`, Date.now(), () => fireEvent(sessionId, endEvent.id))
+        changed = true
       }
     }
+    if (changed) store.save()
   }
 
   // ---------------------------------------------------------------------------
@@ -509,51 +579,81 @@ export function apply(ctx, config = {}) {
   // Plan hand-off
   // ---------------------------------------------------------------------------
 
-  function promptPlan(session) {
+  const MAX_PLAN_PROMPTS = 40
+
+  function planList(entry) {
+    if (!Array.isArray(entry.plans)) entry.plans = []
+    return entry.plans
+  }
+
+  function findPlan(entry, turn) {
+    return planList(entry).find(plan => plan.turn === turn)
+  }
+
+  function putPlan(entry, record) {
+    const next = planList(entry).filter(plan => plan.turn !== record.turn)
+    next.push(record)
+    next.sort((left, right) => left.turn - right.turn)
+    if (next.length > MAX_PLAN_PROMPTS) next.splice(0, next.length - MAX_PLAN_PROMPTS)
+    entry.plans = next
+    return record
+  }
+
+  /** Show one independent prompt under a completed Plan-only turn. */
+  function promptPlan(session, turn) {
+    if (typeof turn !== 'number') return
     const entry = store.forSession(session.id)
-    if (entry.plan && ['generating', 'ready'].includes(entry.plan.stage)) return
-    entry.plan = {
+    if (findPlan(entry, turn)) return
+    putPlan(entry, {
+      turn,
       stage: 'prompt',
       targetInput: withTrailingSeparator(defaultPlanDirectory(cwdOf(session))),
       createdAt: Date.now(),
       updatedAt: Date.now(),
-    }
+    })
     store.save()
   }
 
-  function finishPlanGeneration(session) {
+  /** The generation answer has arrived. Write it under plans/ and leave the
+   *  "execute this Plan?" prompt under *this new reply's* turnTail. */
+  function finishPlanGeneration(session, turn, pending) {
     const entry = store.forSession(session.id)
-    const plan = entry.plan
-    if (!plan || plan.stage !== 'generating') return
-    const events = session.snapshotEvents()
-    let raw = ''
-    for (let index = events.length - 1; index >= 0; index -= 1) {
-      const event = events[index]
-      if (event.seq <= (plan.baselineSeq ?? 0)) break
-      if (event.type !== 'assistant/message') continue
-      const text = textOfMessage(event.data?.message)
-      if (text !== '') { raw = text; break }
+    let raw = typeof pending.lastText === 'string' ? pending.lastText : ''
+    if (raw === '') {
+      const events = session.snapshotEvents()
+      for (let index = events.length - 1; index >= 0; index -= 1) {
+        const event = events[index]
+        if (event.seq < (pending.baselineSeq ?? 0)) continue
+        if (event.type !== 'assistant/message') continue
+        const text = textOfMessage(event.data?.message)
+        if (text !== '') { raw = text; break }
+      }
     }
     const markdown = extractPlanMarkdown(raw)
     if (markdown === '') {
-      entry.plan = { ...plan, stage: 'error', error: '模型没有返回可保存的 Plan 内容，请重试。', updatedAt: Date.now() }
+      putPlan(entry, {
+        turn, stage: 'error', targetInput: pending.targetInput, error: '模型没有返回可保存的 Plan 内容，请重试。', updatedAt: Date.now(),
+      })
       store.save()
       return
     }
-    const result = writePlanFile(plan.target, markdown)
+    const result = writePlanFile(pending.target, markdown)
     if (!result.ok) {
-      entry.plan = { ...plan, stage: 'error', error: result.message, updatedAt: Date.now() }
+      putPlan(entry, {
+        turn, stage: 'error', targetInput: pending.targetInput, error: result.message, updatedAt: Date.now(),
+      })
       store.save()
       return
     }
-    entry.plan = {
+    putPlan(entry, {
+      turn,
       stage: 'ready',
-      targetInput: plan.targetInput,
+      targetInput: pending.targetInput,
       path: result.path,
       title: markdown.split(/\r?\n/).find(line => /^#{1,6}\s+/.test(line))?.replace(/^#{1,6}\s+/, '').trim() ?? path.basename(result.path),
-      createdAt: plan.createdAt,
+      createdAt: Date.now(),
       updatedAt: Date.now(),
-    }
+    })
     store.save()
   }
 
@@ -599,8 +699,14 @@ export function apply(ctx, config = {}) {
       try { permission.set(session, 'read-only') } catch { /* fall through to guard; hard restrictions still apply */ }
     }
     session.append('permission/preset', { preset: mode })
-    if (mode === 'plan-only' && previousMode !== 'plan-only') entry.plan = null
-    if (mode === 'answer-only') entry.plan = null
+    if (mode === 'plan-only' && previousMode !== 'plan-only') {
+      entry.plans = []
+      entry.pendingPlan = null
+    }
+    if (mode === 'answer-only') {
+      entry.plans = []
+      entry.pendingPlan = null
+    }
     store.save()
     return { ok: true }
   }
@@ -617,6 +723,18 @@ export function apply(ctx, config = {}) {
   })
   for (const agent of ctx.agents.list()) attachAgent(agent)
 
+  // While a blocking user question is open the clock is paused; answering,
+  // timing out, or dismissing resumes from the exact remaining time.
+  ctx.on('user-questions/request', async (request, next) => {
+    const sessionId = request?.agent?.id
+    if (sessionId) pauseTask(sessionId, 'question')
+    try {
+      return await next()
+    } finally {
+      if (sessionId) resumeTask(sessionId, 'question')
+    }
+  })
+
   ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
     const decision = await next()
     if (decision.kind === 'reject') return decision
@@ -630,7 +748,7 @@ export function apply(ctx, config = {}) {
       if (Array.isArray(messages)) {
         for (let index = messages.length - 1; index >= 0; index -= 1) {
           const message = messages[index]
-          if (message?.role === 'user' && message?.source?.kind === 'user') {
+          if (message?.role === 'user' && message?.source?.kind === 'user' && !pluginMessageIds.has(message.id)) {
             const text = textOfMessage(message)
             if (text !== '') { prompt = text; break }
           }
@@ -642,7 +760,7 @@ export function apply(ctx, config = {}) {
       store.save()
       if (difficulty?.likelyInfeasible) {
         const notice = feasibilityNotice(difficulty, limitMinutes ?? 0)
-        if (notice !== '') return { ...decision, messages: [...decision.messages, makeUserMessage(notice)] }
+        if (notice !== '') return { ...decision, messages: [...decision.messages, pluginMessage(notice)] }
       }
     } catch (error) {
       ctx.logger?.warn?.('dsh-mission-control: pre-step difficulty check failed: %o', error)
@@ -656,22 +774,38 @@ export function apply(ctx, config = {}) {
     try {
       if (event.type === 'turn/start') {
         const entry = store.forSession(session.id, false)
-        if (entry?.task?.phase === 'armed') startTask(session.id)
+        if (entry?.task?.phase === 'paused' && entry.task.pauseReason !== 'question') {
+          resumeTask(session.id, 'turn-start')
+        }
+      } else if (event.type === 'user/message') {
+        const entry = store.forSession(session.id, false)
+        const data = event.data
+        if (data?.source?.kind === 'user' && !pluginMessageIds.has(data.id)) {
+          if (entry?.task?.phase === 'armed') startTask(session.id, event.time ?? Date.now())
+          else if (entry?.task?.phase === 'paused') resumeTask(session.id, 'next-message')
+        }
       } else if (event.type === 'turn/end') {
-        if (readMode(session) === 'plan-only') {
-          const entry = store.forSession(session.id)
-          const plan = entry.plan
-          if (plan?.stage === 'generating' && (event.seq ?? 0) > (plan.baselineSeq ?? 0)) {
-            finishPlanGeneration(session)
-          } else if (plan?.stage === 'dismissed' && plan.silentTurnEnd !== undefined && event.seq > plan.silentTurnEnd) {
-            entry.plan = null
-            store.save()
-          } else if (!plan || plan.stage === 'dismissed') {
-            promptPlan(session)
-          }
+        const entry = store.forSession(session.id)
+        if (entry.pendingPlan) {
+          const pending = entry.pendingPlan
+          entry.pendingPlan = null
+          finishPlanGeneration(session, event.data.turn, pending)
+        } else if (readMode(session) === 'plan-only') {
+          promptPlan(session, event.data.turn)
+        }
+        const task = entry.task
+        if (task && (task.phase === 'running' || task.phase === 'paused')) {
+          const reason = event.data?.reason
+          if (reason?.kind === 'completed') finishTask(session.id, 'completed')
+          else if (reason?.reason?.kind === 'user') pauseTask(session.id, 'manual')
+          else pauseTask(session.id, reason?.kind ?? 'paused')
         }
       } else if (event.type === 'assistant/message') {
         const entry = store.forSession(session.id, false)
+        if (entry?.pendingPlan) {
+          const pendingText = textOfMessage(event.data?.message)
+          if (pendingText !== '') { entry.pendingPlan.lastText = pendingText; store.save() }
+        }
         const task = entry?.task
         if (task?.pendingReportAt && event.time >= task.pendingReportAt) {
           const blocks = Array.isArray(event.data?.message?.content) ? event.data.message.content : []
@@ -845,6 +979,16 @@ export function apply(ctx, config = {}) {
       if (Object.hasOwn(body, 'inboxExpanded') && typeof body.inboxExpanded === 'boolean') {
         prefs.inboxExpanded = body.inboxExpanded
       }
+      for (const key of ['cardPosition', 'panelPosition']) {
+        if (!Object.hasOwn(body, key)) continue
+        if (body[key] === null) { prefs[key] = null; continue }
+        if (isObject(body[key]) && Number.isFinite(body[key].x) && Number.isFinite(body[key].y)) {
+          prefs[key] = { x: Math.round(body[key].x), y: Math.round(body[key].y) }
+        }
+      }
+      if (Object.hasOwn(body, 'cardCollapsed') && typeof body.cardCollapsed === 'boolean') {
+        prefs.cardCollapsed = body.cardCollapsed
+      }
       if (Object.hasOwn(body, 'draft')) {
         if (body.draft === null) prefs.draft = null
         else if (isObject(body.draft) && JSON.stringify(body.draft).length <= 60_000) prefs.draft = body.draft
@@ -890,7 +1034,8 @@ export function apply(ctx, config = {}) {
         const result = switchToPreset(sessionId, body.preset)
         if (!result.ok) return failure(res, 'mode-switch-failed', result.message)
         const entry = store.forSession(sessionId)
-        entry.plan = null
+        entry.plans = []
+        entry.pendingPlan = null
         entry.prePlanPreset = null
         store.save()
         refreshAgentScope(getAgent(sessionId))
@@ -927,8 +1072,6 @@ export function apply(ctx, config = {}) {
         pendingReportAt: null,
       }
       store.save()
-      const agent = getAgent(sessionId)
-      if (agent?.status === 'running') startTask(sessionId)
       success(res, publicState(sessionId))
     },
 
@@ -971,26 +1114,27 @@ export function apply(ctx, config = {}) {
       const sessionId = bodySession(body)
       const session = sessionId ? getSession(sessionId) : null
       if (!session) return failure(res, 'session-not-found', '找不到这个会话', 404)
-      if (readMode(session) !== 'plan-only') return failure(res, 'not-plan-mode', '只有「仅Plan」模式可以生成 Plan 文件')
+      if (readMode(session) !== 'plan-only') return failure(res, 'not-plan-mode', '只有「优先Plan」模式可以生成 Plan 文件')
       const agent = getAgent(sessionId)
       if (!agent) return failure(res, 'no-agent', '这个会话当前没有可用的 Agent')
+      const turn = Number(body.turn)
+      if (!Number.isInteger(turn)) return failure(res, 'bad-request', '缺少 Plan 所属的 turn')
+      const entry = store.forSession(sessionId)
+      const promptRecord = findPlan(entry, turn)
+      if (!promptRecord) return failure(res, 'plan-stale', '这条 Plan 提示已失效，请根据最新回复重新操作')
+      if (!['prompt', 'error'].includes(promptRecord.stage)) return failure(res, 'plan-not-prompt', '这条 Plan 提示已处理')
       const target = resolvePlanTarget(cwdOf(session), body.path)
       if (!target.ok) return failure(res, 'invalid-path', target.message)
-      const entry = store.forSession(sessionId)
-      const baselineSeq = session.seq
-      entry.plan = {
-        stage: 'generating',
-        targetInput: target.target.input,
-        target: target.target,
-        baselineSeq,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      }
+      // Choosing yes consumes this prompt immediately; it disappears from the
+      // old answer. The new detailed-Plan answer will get its own tail prompt.
+      entry.plans = planList(entry).filter(plan => plan.turn !== turn)
+      entry.pendingPlan = { target: target.target, targetInput: target.target.input, baselineSeq: session.seq, createdAt: Date.now() }
       store.save()
       try {
-        agent.followup(makeUserMessage(planRequestMessage()))
+        agent.followup(pluginMessage(planRequestMessage()))
       } catch (error) {
-        entry.plan = { ...entry.plan, stage: 'error', error: `发送生成请求失败：${error?.message ?? error}` }
+        entry.pendingPlan = null
+        putPlan(entry, { ...promptRecord, stage: 'error', error: `发送生成请求失败：${error?.message ?? error}` })
         store.save()
         return failure(res, 'send-failed', `发送生成请求失败：${error?.message ?? error}`, 500)
       }
@@ -1002,20 +1146,22 @@ export function apply(ctx, config = {}) {
       const sessionId = bodySession(body)
       const session = sessionId ? getSession(sessionId) : null
       if (!session) return failure(res, 'session-not-found', '找不到这个会话', 404)
+      const turn = Number(body.turn)
+      if (!Number.isInteger(turn)) return failure(res, 'bad-request', '缺少 Plan 所属的 turn')
       const entry = store.forSession(sessionId)
-      const plan = entry.plan
+      const plan = findPlan(entry, turn)
       if (!plan || plan.stage !== 'ready' || typeof plan.path !== 'string') return failure(res, 'plan-not-ready', 'Plan 尚未生成完成')
       const preset = pickRestorePreset(session, entry)
       if (preset === null) return failure(res, 'no-preset', '找不到可用于执行的权限预设，请手动切换到工作区写入后再执行')
       const switched = switchToPreset(sessionId, preset)
       if (!switched.ok) return failure(res, 'mode-switch-failed', switched.message)
-      entry.plan = null
+      entry.plans = planList(entry).filter(item => item.turn !== turn)
       entry.prePlanPreset = null
       store.save()
       refreshAgentScope(getAgent(sessionId))
       const agent = getAgent(sessionId)
       if (agent) {
-        try { agent.followup(makeUserMessage(planExecuteMessage(plan.path))) } catch (error) {
+        try { agent.followup(pluginMessage(planExecuteMessage(plan.path))) } catch (error) {
           return failure(res, 'send-failed', `Plan 已就绪，但发送执行消息失败：${error?.message ?? error}`, 500)
         }
       }
@@ -1026,14 +1172,10 @@ export function apply(ctx, config = {}) {
       const body = await readJsonBody(req)
       const sessionId = bodySession(body)
       if (!sessionId || !getSession(sessionId)) return failure(res, 'session-not-found', '找不到这个会话', 404)
+      const turn = Number(body.turn)
+      if (!Number.isInteger(turn)) return failure(res, 'bad-request', '缺少 Plan 所属的 turn')
       const entry = store.forSession(sessionId)
-      if (entry.plan?.stage === 'generating') {
-        // Dismiss while the model is answering the generation request: ignore
-        // that answer's turn/end once, then allow a fresh prompt afterwards.
-        entry.plan = { stage: 'dismissed', silentTurnEnd: getSession(sessionId).seq }
-      } else {
-        entry.plan = null
-      }
+      entry.plans = planList(entry).filter(plan => plan.turn !== turn)
       store.save()
       success(res, publicState(sessionId))
     },

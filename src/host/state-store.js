@@ -44,13 +44,14 @@ export function createStateStore(directory) {
   function forSession(sessionId, create = true) {
     let entry = data.sessions[sessionId]
     if (entry === undefined && create) {
-      entry = { task: null, inbox: [], plan: null, prePlanPreset: null }
+      entry = { task: null, inbox: [], plans: [], pendingPlan: null, prePlanPreset: null }
       data.sessions[sessionId] = entry
     }
     if (entry !== undefined) {
       if (!Array.isArray(entry.inbox)) entry.inbox = []
       if (entry.task === undefined) entry.task = null
-      if (entry.plan === undefined) entry.plan = null
+      if (!Array.isArray(entry.plans)) entry.plans = []
+      if (entry.pendingPlan === undefined) entry.pendingPlan = null
       if (entry.prePlanPreset === undefined) entry.prePlanPreset = null
     }
     return entry

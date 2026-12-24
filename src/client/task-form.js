@@ -35,16 +35,6 @@ export const PRESETS = [
       report: { enabled: true, mode: 'interval', firstMinutes: '30', everyMinutes: '30' },
     },
   },
-  {
-    id: 'clear',
-    labelKey: 'panel.preset.clear',
-    form: {
-      limit: { enabled: false, mode: 'duration', minutes: '60', at: '' },
-      reminders: [],
-      end: { enabled: false, mode: 'duration', minutes: '60', at: '' },
-      report: { enabled: false, mode: 'once', firstMinutes: '45', everyMinutes: '30' },
-    },
-  },
 ]
 
 function clonePreset(id = 'focus60') {
@@ -54,6 +44,16 @@ function clonePreset(id = 'focus60') {
 
 export function defaultForm() {
   return clonePreset('focus60')
+}
+
+export function emptyForm() {
+  const form = defaultForm()
+  form.presetId = null
+  form.limit.enabled = false
+  form.reminders = []
+  form.end.enabled = false
+  form.report.enabled = false
+  return form
 }
 
 export function presetForm(id) {

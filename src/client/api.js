@@ -39,7 +39,7 @@ export const api = {
   stopTask: sessionId => request('POST', 'task/stop', { sessionId }),
   readInbox: sessionId => request('POST', 'inbox/read', { sessionId }),
   clearInbox: sessionId => request('POST', 'inbox/clear', { sessionId }),
-  requestPlan: (sessionId, path) => request('POST', 'plan/request', { sessionId, path }),
-  executePlan: sessionId => request('POST', 'plan/execute', { sessionId }),
-  dismissPlan: sessionId => request('POST', 'plan/dismiss', { sessionId }),
+  requestPlan: (sessionId, path, turn) => request('POST', 'plan/request', { sessionId, path, turn }),
+  executePlan: (sessionId, turn) => request('POST', 'plan/execute', { sessionId, turn }),
+  dismissPlan: (sessionId, turn) => request('POST', 'plan/dismiss', { sessionId, turn }),
 }

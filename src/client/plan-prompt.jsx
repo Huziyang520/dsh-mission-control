@@ -3,21 +3,22 @@ import { api } from './api.js'
 import { applySnapshot } from './store.js'
 import { CheckIcon, CloseIcon, PlanIcon } from './icons.jsx'
 
-export function PlanPrompt({ sessionId, state, t }) {
-  const plan = state?.plan ?? null
+/** One prompt under exactly one completed answer (its turnTail). */
+export function PlanPrompt({ sessionId, turnNumber, state, t }) {
+  const plan = (state?.plans ?? []).find(item => item.turn === turnNumber) ?? null
   const [path, setPath] = useState(plan?.targetInput ?? state?.defaultPlanDir ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
 
   useEffect(() => {
-    if (!plan || plan.stage === 'dismissed') return
+    if (!plan) return
     if (plan.stage === 'prompt' || plan.stage === 'error') {
       setPath(plan.targetInput ?? state?.defaultPlanDir ?? '')
       setError(null)
     }
-  }, [plan?.stage, plan?.updatedAt, sessionId])
+  }, [plan?.stage, plan?.updatedAt, sessionId, turnNumber])
 
-  if (!plan || plan.stage === 'dismissed') return null
+  if (!plan || !['prompt', 'error', 'ready'].includes(plan.stage)) return null
 
   const apply = (result) => {
     if (result.ok) { applySnapshot(sessionId, result.value); setError(null) }
@@ -28,7 +29,7 @@ export function PlanPrompt({ sessionId, state, t }) {
     if (busy) return
     if (path.trim() === '') { setError(t('plan.emptyPath')); return }
     setBusy(true); setError(null)
-    const result = await api.requestPlan(sessionId, path.trim())
+    const result = await api.requestPlan(sessionId, path.trim(), turnNumber)
     setBusy(false)
     apply(result)
   }
@@ -36,7 +37,7 @@ export function PlanPrompt({ sessionId, state, t }) {
   const dismiss = async () => {
     if (busy) return
     setBusy(true)
-    const result = await api.dismissPlan(sessionId)
+    const result = await api.dismissPlan(sessionId, turnNumber)
     setBusy(false)
     apply(result)
   }
@@ -44,25 +45,9 @@ export function PlanPrompt({ sessionId, state, t }) {
   const execute = async () => {
     if (busy) return
     setBusy(true); setError(null)
-    const result = await api.executePlan(sessionId)
+    const result = await api.executePlan(sessionId, turnNumber)
     setBusy(false)
     apply(result)
-  }
-
-  if (plan.stage === 'generating') {
-    return (
-      <div className="mc-plan" role="status">
-        <div className="mc-plan-top">
-          <span className="mc-plan-icon"><PlanIcon size={18} /></span>
-          <span className="mc-plan-lead"><span className="mc-plan-dot" />{t('plan.generating')}</span>
-          <span className="mc-plan-note">{t('plan.generatingHint')}</span>
-          <div className="mc-plan-actions">
-            <button type="button" className="mc-btn" disabled={busy} onClick={dismiss}>{t('plan.close')}</button>
-          </div>
-        </div>
-        {error !== null && <div className="mc-plan-error-text" role="status">{error}</div>}
-      </div>
-    )
   }
 
   if (plan.stage === 'ready') {
@@ -102,7 +87,6 @@ export function PlanPrompt({ sessionId, state, t }) {
     )
   }
 
-  // stage 'prompt'
   return (
     <div className="mc-plan" role="status">
       <div className="mc-plan-top">

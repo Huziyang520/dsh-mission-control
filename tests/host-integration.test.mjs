@@ -15,6 +15,9 @@ const defaultFormForTest = () => ({
   end: { enabled: false, mode: 'duration', minutes: '60', at: '' },
   report: { enabled: false, mode: 'once', firstMinutes: '45', everyMinutes: '30' },
 })
+function userMessage(text, id = 'u1') {
+  return { id, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] }
+}
 
 class FakeSession {
   constructor(ctx, id, cwd) {
@@ -187,7 +190,9 @@ test('task rhythm schedules a reminder, scheduled report and auto-end', async ()
     },
   })
   assert.equal(response.ok, true)
-  assert.equal(response.value.task.phase, 'running')
+  assert.equal(response.value.task.phase, 'armed')
+  env.session.append('user/message', userMessage('开始任务', 'u1'))
+  assert.equal((await env.call('GET', 'state?sessionId=s1')).value.task.phase, 'running')
   await new Promise(resolve => setTimeout(resolve, 650))
   assert.ok(env.agent.steers.some(message => message.content[0].text.includes('还剩')))
   assert.ok(env.agent.steers.some(message => message.content[0].text.includes('mission_control_report')))
@@ -195,7 +200,7 @@ test('task rhythm schedules a reminder, scheduled report and auto-end', async ()
   assert.equal(env.agent.cancels.length, 1)
   assert.equal(env.agent.cancels[0].kind, 'hook')
   const state = await env.call('GET', 'state?sessionId=s1')
-  assert.equal(state.value.task.phase, 'ended')
+  assert.equal(state.value.task.phase, 'armed')
   assert.equal(state.value.task.nextEvents.length, 0)
 })
 
@@ -223,8 +228,9 @@ test('the first pre-step injects a before-you-act feasibility warning for an imp
     sessionId: 's1',
     config: { limit: { mode: 'duration', minutes: 2 }, reminders: [], end: null, report: null },
   })
-  const listener = [...env.handlers.get('agent/pre-step')][0]
   const prompt = '请对整个项目进行重构，实现全部新功能并修复所有问题。\n- 一\n- 二\n- 三\n- 四'
+  env.session.append('user/message', userMessage(prompt, 'u1'))
+  const listener = [...env.handlers.get('agent/pre-step')][0]
   const decision = await listener(
     { agent: env.agent, messages: [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: prompt }] }] },
     async () => ({ kind: 'enter', messages: [] }),
@@ -251,49 +257,76 @@ test('task presets, draft and inbox preference persist in host state, and defaul
   assert.ok(DEFAULT_STATE_DIRECTORY.endsWith(path.join('dsh-mission-control', '.state')))
 })
 
+test('task rhythm pauses for a user question and resumes; natural completion stops it', async () => {
+  const env = createEnv()
+  env.agent.status = 'running'
+  await env.call('POST', 'task', {
+    sessionId: 's1',
+    config: { limit: { mode: 'duration', minutes: 1 }, reminders: [], end: null, report: null },
+  })
+  env.session.append('user/message', userMessage('开始任务', 'u1'))
+  const before = (await env.call('GET', 'state?sessionId=s1')).value.task
+  assert.equal(before.phase, 'running')
+  const question = [...env.handlers.get('user-questions/request')][0]
+  let release
+  const pending = question({ agent: env.agent }, () => new Promise(resolve => { release = resolve }))
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal((await env.call('GET', 'state?sessionId=s1')).value.task.phase, 'paused')
+  await new Promise(resolve => setTimeout(resolve, 25))
+  release({ answers: [] })
+  await pending
+  const resumed = (await env.call('GET', 'state?sessionId=s1')).value.task
+  assert.equal(resumed.phase, 'running')
+  assert.ok(resumed.deadlineAt > before.deadlineAt + 20)
+  env.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  const ended = (await env.call('GET', 'state?sessionId=s1')).value.task
+  assert.equal(ended.phase, 'armed')
+  assert.equal(ended.nextEvents.length, 0)
+})
+
 test('Plan-only button flow writes a Markdown file and then restores a writable preset', async () => {
   const env = createEnv()
   const permission = await env.call('POST', 'mode', { sessionId: 's1', mode: 'plan-only' })
   assert.equal(permission.value.mode, 'plan-only')
   const planDir = path.join(env.cwd, 'plans')
-  const request = await env.call('POST', 'plan/request', { sessionId: 's1', path: planDir })
+  env.session.append('assistant/message', {
+    turn: 1, step: 1, stream: [],
+    message: { id: 'a1', role: 'assistant', source: { kind: 'model', provider: 'x', model: 'y' }, content: [{ type: 'text', text: '# 短摘要' }] },
+  })
+  env.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  let state = await env.call('GET', 'state?sessionId=s1')
+  assert.equal(state.value.plans.length, 1)
+  assert.equal(state.value.plans[0].turn, 1)
+  assert.equal(state.value.plans[0].stage, 'prompt')
+
+  const bad = await env.call('POST', 'plan/request', { sessionId: 's1', path: '::invalid::', turn: 1 })
+  assert.equal(bad.ok, false)
+  assert.match(bad.message, /路径无效/)
+  assert.equal((await env.call('GET', 'state?sessionId=s1')).value.plans[0].stage, 'prompt')
+
+  const request = await env.call('POST', 'plan/request', { sessionId: 's1', path: planDir, turn: 1 })
   assert.equal(request.ok, true)
-  assert.equal(request.value.plan.stage, 'generating')
+  assert.equal(request.value.plans.length, 0) // choosing yes consumes this prompt immediately
   assert.equal(env.agent.followups.length, 1)
   assert.match(env.agent.followups[0].content[0].text, /详细/)
 
   env.session.append('assistant/message', {
-    turn: 1, step: 1, stream: [],
-    message: { id: 'a1', role: 'assistant', source: { kind: 'model', provider: 'x', model: 'y' }, content: [{ type: 'text', text: '# 测试计划\n\n1. 第一步' }] },
+    turn: 2, step: 1, stream: [],
+    message: { id: 'a2', role: 'assistant', source: { kind: 'model', provider: 'x', model: 'y' }, content: [{ type: 'text', text: '# 测试计划\n\n1. 第一步' }] },
   })
-  env.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-  const ready = await env.call('GET', 'state?sessionId=s1')
-  assert.equal(ready.value.plan.stage, 'ready')
-  assert.match(ready.value.plan.path, /测试计划\.md$/)
-  assert.equal(fs.readFileSync(ready.value.plan.path, 'utf8'), '# 测试计划\n\n1. 第一步\n')
-
-  const bad = await env.call('POST', 'plan/request', { sessionId: 's1', path: '::invalid::' })
-  assert.equal(bad.ok, false)
-  assert.match(bad.message, /路径无效/)
-  // Dismiss the ready prompt and start a fresh Plan flow that reaches execute.
-  await env.call('POST', 'plan/dismiss', { sessionId: 's1' })
-
-  // A fresh flow to exercise execute after regeneration.
   env.session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
-  const prompt = await env.call('GET', 'state?sessionId=s1')
-  assert.equal(prompt.value.plan.stage, 'prompt')
-  await env.call('POST', 'plan/request', { sessionId: 's1', path: planDir })
-  env.session.append('assistant/message', {
-    turn: 3, step: 1, stream: [],
-    message: { id: 'a2', role: 'assistant', source: { kind: 'model', provider: 'x', model: 'y' }, content: [{ type: 'text', text: '# Second Plan\n\n- go' }] },
-  })
-  env.session.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
-  const ready2 = await env.call('GET', 'state?sessionId=s1')
-  assert.equal(ready2.value.plan.stage, 'ready')
-  const executed = await env.call('POST', 'plan/execute', { sessionId: 's1' })
+  state = await env.call('GET', 'state?sessionId=s1')
+  assert.equal(state.value.plans.length, 1)
+  assert.equal(state.value.plans[0].turn, 2)
+  assert.equal(state.value.plans[0].stage, 'ready')
+  assert.match(state.value.plans[0].path, /测试计划\.md$/)
+  assert.equal(fs.readFileSync(state.value.plans[0].path, 'utf8'), '# 测试计划\n\n1. 第一步\n')
+
+  const executed = await env.call('POST', 'plan/execute', { sessionId: 's1', turn: 2 })
   assert.equal(executed.ok, true)
   assert.equal(executed.value.mode, 'standard')
+  assert.equal(executed.value.plans.length, 0)
   assert.equal(env.permission.current(), 'workspace-write')
   assert.equal(env.agent.guardDenies('write'), false)
-  assert.ok(env.agent.followups.some(message => message.content[0].text.includes('Second Plan')))
+  assert.ok(env.agent.followups.some(message => message.content[0].text.includes('测试计划')))
 })
