@@ -5,6 +5,7 @@ import { applySnapshot, NEW_CONVERSATION_SESSION, useFocusedSession, useMissionS
 import { patchPrefs, useMissionPrefs } from './prefs.js'
 import { ChevronIcon, ClockIcon, MissionIcon } from './icons.jsx'
 import { PRESETS, formToConfig } from './task-form.js'
+import { isDockDragEvent } from './dock-drag.js'
 
 function useNow(interval = 1000) {
   const [now, setNow] = useState(() => Date.now())
@@ -213,6 +214,11 @@ function MissionForSession({ sessionId, t }) {
 
   const startDockDrag = (event) => {
     if (event.button !== 0) return
+    // Portaled UI (the configure dialog) bubbles React events through this
+    // tree even though its DOM lives in document.body. Ignore it here, or a
+    // pointerdown on an input would preventDefault() (input can't focus) and
+    // setPointerCapture (the dock jumps along with every pointer move).
+    if (!isDockDragEvent(event.currentTarget, event.target)) return
     const closest = selector => event.target && typeof event.target.closest === 'function' ? event.target.closest(selector) : null
     if (closest('.mc-switch')) return
     // A click on the expand button must stay a click: no pointer capture or

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.7 — 2026-12-24
+
+- Fix the configure dialog being unusable after the dock drag was added: the dialog is portaled to `document.body`, but React still bubbled its pointer events through the dock root, so any pointerdown inside an input ran `startDockDrag` (`preventDefault` blocked focus → couldn't type; `setPointerCapture` made the dock jump and hijacked the dialog's own drag). The dock drag now ignores events whose DOM target is not inside the dock, and the dialog backdrop stops propagation.
+
 ## 1.3.6 — 2026-12-24
 
 - Fix the collapsed dock expand button: the drag handler no longer captures/preventDefaults on `.mc-edge-open`, so a plain click expands again; dragging still works from the header/gutter.

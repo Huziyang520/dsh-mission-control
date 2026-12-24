@@ -340,7 +340,12 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
 
   if (typeof document === 'undefined') return panel
   return createPortal(
-    <div className="mc-panel-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) onClose() }}>
+    <div className="mc-panel-backdrop" onPointerDown={event => {
+      // Do not let portal events reach the dock root's drag handler through
+      // the React tree (the dialog is not a DOM descendant of that dock).
+      event.stopPropagation()
+      if (event.target === event.currentTarget) onClose()
+    }}>
       {panel}
     </div>,
     document.body,
