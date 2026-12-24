@@ -31,7 +31,7 @@
 2. 到 **插件 → 发现** 标签页找到 `dsh-mission-control`，点「更新」。
 3. 更新后把备份的 `state.json` 放回同一 `.state` 路径，刷新页面或重新打开会话。
 
-如果「发现」页没有出现它：在 **Plugins → Add plugin** 里用带新提交的 Git 地址（例如 `https://github.com/Huziyang520/dsh-mission-control#f4c7841e178b3bc5f1de0a059ea154addaf9f208`）重新安装，再恢复 `.state`。
+如果「发现」页没有出现它：在 **Plugins → Add plugin** 里用带新提交的 Git 地址（例如 `https://github.com/Huziyang520/dsh-mission-control#47b48d9c8cecb7e3e7a7f145f78c7d39f7d57609`；也可以只写 `github:Huziyang520/dsh-mission-control#47b48d9c8cecb7e3e7a7f145f78c7d39f7d57609`）重新安装，再恢复 `.state`。
 
 ## 使用
 
