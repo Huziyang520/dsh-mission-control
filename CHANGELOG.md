@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 — 2026-12-24
+
+- A brand-new conversation without a Session id now gets the same task rhythm entry: ComposerDock publishes a new-conversation placeholder, the host supports its armed task, and the first user message adopts the rhythm into the real Session and starts timing.
+- Keep the expanded edge card's 收起 button visible when the available gutter squeezes the card: the title now truncates instead of pushing the control out.
+
 ## 1.3.0 — 2026-12-24
 
 - Re-anchor the collapsed task dock to the Conversation column's own lower-left edge as a 32px border-attached icon handle in the transcript gutter — never the window corner or a card over message text. Collapsed is icon-only; clicking expands a compact summary card with an explicit 收起 control; the expanded preference is persisted as `dockExpanded`.

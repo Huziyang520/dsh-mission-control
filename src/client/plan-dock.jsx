@@ -1,13 +1,14 @@
 import { useEffect } from 'react'
 import { PlanPrompt } from './plan-prompt.jsx'
-import { clearFocusedSession, setFocusedSession, useMissionState } from './store.js'
+import { clearFocusedSession, NEW_CONVERSATION_SESSION, setFocusedSession, useMissionState } from './store.js'
 
 /** Mounted per visible Session only to publish which session owns the corner dock. */
 export function ComposerDock({ sessionId }) {
+  const target = sessionId ?? NEW_CONVERSATION_SESSION
   useEffect(() => {
-    setFocusedSession(sessionId)
-    return () => clearFocusedSession(sessionId)
-  }, [sessionId])
+    setFocusedSession(target)
+    return () => clearFocusedSession(target)
+  }, [target])
   return null
 }
 

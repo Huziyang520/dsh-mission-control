@@ -233,9 +233,9 @@ export const CSS = `
 .mc-edge-card { display:flex; flex-direction:column; border:1px solid var(--dsw-alias-border-l2); border-left:0; border-radius:0 16px 16px 0; background:var(--dsw-alias-bg-overlay); color:var(--dsw-alias-label-primary); box-shadow:5px 10px 30px rgba(0,0,0,.16); overflow:hidden; }
 .mc-edge-head { display:flex; align-items:center; gap:6px; min-height:36px; padding:8px 8px 7px 12px; border-bottom:1px solid var(--dsw-alias-border-l1); }
 .mc-edge-head .mc-brand-icon { display:inline-flex; flex:0 0 auto; color:var(--dsw-alias-brand-primary); }
-.mc-edge-title { font-size:12.5px; font-weight:650; letter-spacing:.01em; white-space:nowrap; }
-.mc-edge-head .mc-status-dot { margin-left:1px; }
-.mc-edge-collapse { margin-left:auto; display:inline-flex; align-items:center; gap:1px; padding:3px 4px 3px 6px; border:0; border-radius:6px; background:transparent; color:var(--dsw-alias-label-secondary); font-size:11px; line-height:18px; cursor:pointer; }
+.mc-edge-title { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; font-size:12.5px; font-weight:650; letter-spacing:.01em; white-space:nowrap; }
+.mc-edge-head .mc-status-dot { margin-left:1px; flex:0 0 auto; }
+.mc-edge-collapse { flex:0 0 auto; white-space:nowrap; margin-left:auto; display:inline-flex; align-items:center; gap:1px; padding:3px 4px 3px 6px; border:0; border-radius:6px; background:transparent; color:var(--dsw-alias-label-secondary); font-size:11px; line-height:18px; cursor:pointer; }
 .mc-edge-collapse:hover, .mc-edge-collapse:focus-visible { background:var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); color:var(--dsw-alias-label-primary); outline:none; }
 .mc-edge-chev { transform:rotate(180deg); }
 .mc-edge-body { display:flex; flex-direction:column; gap:5px; padding:9px 12px 10px; }

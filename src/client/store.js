@@ -71,6 +71,8 @@ export function useMissionState(sessionId) {
    inbox overlay uses this tiny focus store instead of touching the DOM. */
 let focusedSession = null
 const focusListeners = new Set()
+/** Pseudo Session used while a new conversation has not been given an id yet. */
+export const NEW_CONVERSATION_SESSION = '__new_conversation__'
 
 export function setFocusedSession(sessionId) {
   if (focusedSession === sessionId) return

@@ -285,6 +285,22 @@ test('task rhythm pauses for a user question and resumes; natural completion sto
   assert.equal(ended.nextEvents.length, 0)
 })
 
+test('a new conversation can arm task rhythm before its real Session id exists, then adopts it on the first message', async () => {
+  const env = createEnv()
+  const armed = await env.call('POST', 'task', {
+    sessionId: '__new_conversation__',
+    config: { limit: { mode: 'duration', minutes: 1 } },
+  })
+  assert.equal(armed.ok, true)
+  assert.equal(armed.value.task.phase, 'armed')
+  env.session.append('user/message', userMessage('新对话的第一条消息', 'u-new'))
+  const state = await env.call('GET', 'state?sessionId=s1')
+  assert.equal(state.value.task.phase, 'running')
+  const draft = await env.call('GET', 'state?sessionId=__new_conversation__')
+  assert.equal(draft.value.task, null)
+  await env.call('POST', 'task/stop', { sessionId: 's1' })
+})
+
 test('Plan-only button flow writes a Markdown file and then restores a writable preset', async () => {
   const env = createEnv()
   const permission = await env.call('POST', 'mode', { sessionId: 's1', mode: 'plan-only' })

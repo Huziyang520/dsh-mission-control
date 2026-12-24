@@ -44,6 +44,8 @@ const TOOL_NAME = 'mission_control_report'
 const MAX_BODY_BYTES = 128 * 1024
 const MAX_INBOX = 250
 const MAX_TIMEOUT = 2_000_000_000
+/** Pseudo Session for a new conversation whose real Session does not exist yet. */
+const NEW_CONVERSATION_SESSION = '__new_conversation__'
 
 /** Tools allowed while "优先回答" is active: read-only lookup and our own inbox tool. */
 const ANSWER_TOOLS = new Set([
@@ -199,6 +201,7 @@ export function apply(ctx, config = {}) {
   }
 
   function cwdOf(session) {
+    if (!session) return ''
     try {
       const fromService = ctx.get('workingDirectory')?.get?.(session)
       if (typeof fromService === 'string' && fromService !== '') return fromService
@@ -208,7 +211,7 @@ export function apply(ctx, config = {}) {
 
   function publicState(sessionId) {
     const session = getSession(sessionId)
-    if (!session) return null
+    if (!session && sessionId !== NEW_CONVERSATION_SESSION) return null
     const entry = store.forSession(sessionId, false) ?? { task: null, inbox: [], plans: [], pendingPlan: null, prePlanPreset: null }
     const task = entry.task
     let publicTask = null
@@ -778,9 +781,20 @@ export function apply(ctx, config = {}) {
           resumeTask(session.id, 'turn-start')
         }
       } else if (event.type === 'user/message') {
-        const entry = store.forSession(session.id, false)
+        let entry = store.forSession(session.id, false)
         const data = event.data
         if (data?.source?.kind === 'user' && !pluginMessageIds.has(data.id)) {
+          // A rhythm armed on a brand-new conversation follows its first turn
+          // into the real Session once the composer gives that Session an id.
+          const draft = store.forSession(NEW_CONVERSATION_SESSION, false)
+          if (!entry?.task && draft?.task) {
+            if (!entry) entry = store.forSession(session.id)
+            if (!entry.task) {
+              entry.task = draft.task
+              draft.task = null
+              store.save()
+            }
+          }
           if (entry?.task?.phase === 'armed') startTask(session.id, event.time ?? Date.now())
           else if (entry?.task?.phase === 'paused') resumeTask(session.id, 'next-message')
         }
@@ -1050,7 +1064,7 @@ export function apply(ctx, config = {}) {
     'POST task': async (req, res) => {
       const body = await readJsonBody(req)
       const sessionId = bodySession(body)
-      if (!sessionId || !getSession(sessionId)) return failure(res, 'session-not-found', '找不到这个会话', 404)
+      if (!sessionId || (sessionId !== NEW_CONVERSATION_SESSION && !getSession(sessionId))) return failure(res, 'session-not-found', '找不到这个会话', 404)
       const normalized = normalizeTaskConfig(body.config, Date.now())
       if (!normalized.ok) return failure(res, 'invalid-config', normalized.message)
       const entry = store.forSession(sessionId)
@@ -1081,7 +1095,7 @@ export function apply(ctx, config = {}) {
     'POST task/stop': async (req, res) => {
       const body = await readJsonBody(req)
       const sessionId = bodySession(body)
-      if (!sessionId || !getSession(sessionId)) return failure(res, 'session-not-found', '找不到这个会话', 404)
+      if (!sessionId || (sessionId !== NEW_CONVERSATION_SESSION && !getSession(sessionId))) return failure(res, 'session-not-found', '找不到这个会话', 404)
       clearTimers(sessionId)
       const entry = store.forSession(sessionId)
       entry.task = null
