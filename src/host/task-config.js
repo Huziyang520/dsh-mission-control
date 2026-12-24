@@ -274,8 +274,7 @@ export function feasibilityNotice(difficulty, remainingMinutes) {
   return [
     '[Mission Control 限时预警]',
     `距离限时结束仅剩约 ${formatMinutes(Math.max(0, remainingMinutes))}。根据本次提示词，这类任务预计至少需要约 ${formatMinutes(difficulty.estimateMinutes)}。`,
-    '如果按当前范围继续，很可能无法按时完成。请优先在动手前直接提醒用户：说明预计耗时与当前限时不足，并给出「缩小范围 / 延长时间 / 先做最小可行部分」的选项。',
-    '不要先执行文件修改或命令再提醒；这是限时约束下的必要说明。',
+    '如果按当前范围继续，很可能无法按时完成。这只是一条提醒，不是硬性约束：请先直接提醒用户，说明预计耗时与当前限时不足，并给出「缩小范围 / 延长时间 / 先做最小可行部分」的选项，由用户决定。',
   ].join('\n')
 }
 

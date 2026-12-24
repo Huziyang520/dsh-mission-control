@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.11 — 2026-12-24
+
+- 任务限时 is a reminder, not a hard constraint: the rhythm prompt / 限时预警 / 到点提醒 / panel hint no longer demand the model stop or sacrifice quality for the deadline. 定时结束 (`agent.cancel`) remains the only forced stop.
+- 优先回答 keeps a narrow guard: only file-modifying tools (`write` / `edit` / `apply_patch`) are blocked (guard + hidden), everything else stays usable and the built-in permission preset is unchanged. Its prompt now says to use the prior conversation as the primary basis and quickly answer from 往期任务 and the user's question.
+
 ## 1.3.10 — 2026-12-24
 
 - Move 保存修改 out of the crowded preset-chip row into a full-width bar at the bottom of the configure dialog (it now names the selected preset and sits right above the footer).

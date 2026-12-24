@@ -51,6 +51,11 @@ const NEW_CONVERSATION_SESSION = '__new_conversation__'
 const PLAN_TOOLS = new Set([
   'read', 'glob', 'grep', 'web_search', 'web_fetch', 'ask_user_question', 'skill', TOOL_NAME,
 ])
+/** File-modifying tools still blocked while "优先回答" is active. Other tools stay usable. */
+const ANSWER_BLOCKED_TOOLS = new Set(['write', 'edit', 'apply_patch'])
+function isAnswerBlockedTool(name) {
+  return ANSWER_BLOCKED_TOOLS.has(name) || /(?:^|_)(?:write|edit|patch)(?:_|$)/i.test(name)
+}
 const MODE_LABEL = { 'answer-only': '优先回答', 'plan-only': '优先Plan' }
 
 const REPORT_STEER = [
@@ -96,8 +101,8 @@ function modePrompt(mode) {
   if (mode === 'answer-only') {
     return [
       '## Mission Control 会话权限：优先回答',
-      '- 只依据此前的对话与任务进展回答；不要主动继续任务。',
-      '- 以回答为主：能不调用工具就不调用；不要主动执行命令或修改文件（工具不再被强制禁用）。',
+      '- 以先前的对话作为主要依据，快速根据往期任务和用户的问题生成回答；不要主动继续任务。',
+      '- 以回答为主：能不调用工具就不调用，不要主动执行命令；文件修改类工具已被禁用。',
       '- 回答尽量精简，直接给结论；不要列出后续计划，也不要询问是否继续。',
     ].join('\n')
   }
@@ -359,7 +364,7 @@ export function apply(ctx, config = {}) {
       event.status = 'fired'
       task.limitHit = true
       const elapsed = now - (task.startedAt ?? now)
-      const text = `任务限时已到（已用时约 ${Math.max(1, Math.round(elapsed / 60000))} 分钟）。请立即收尾：向用户汇报已完成内容、未完成部分与建议，不要继续扩展范围。`
+      const text = `任务限时已到（已用时约 ${Math.max(1, Math.round(elapsed / 60000))} 分钟）。这是一条提醒、不是硬性约束：请向用户汇报已完成内容、未完成部分与建议，是否继续由用户决定。`
       sendSteer(sessionId, text)
       store.save()
       return
@@ -532,12 +537,16 @@ export function apply(ctx, config = {}) {
 
   function denialReason(mode, toolName) {
     const label = MODE_LABEL[mode] ?? '受限'
+    if (mode === 'answer-only') {
+      return `Mission Control：当前会话处于「${label}」模式，文件修改类工具 "${toolName}" 被禁用。请直接根据用户问题和此前对话回答。`
+    }
     return `Mission Control：当前会话处于「${label}」模式，工具 "${toolName}" 被禁用。只可使用只读查询工具；请直接按当前模式回答。`
   }
 
-  function allowedFor(mode) {
-    // 优先回答 keeps its prompt-level setting only; it no longer disables tools.
-    return mode === 'plan-only' ? PLAN_TOOLS : null
+  function blocksTool(mode, toolName) {
+    if (mode === 'plan-only') return !PLAN_TOOLS.has(toolName)
+    if (mode === 'answer-only') return isAnswerBlockedTool(toolName)
+    return false
   }
 
   function detachRestriction(agentState) {
@@ -553,11 +562,10 @@ export function apply(ctx, config = {}) {
     if (!agentState) return
     detachRestriction(agentState)
     const mode = readMode(agent.session)
-    const allowed = allowedFor(mode)
     agentState.mode = mode
-    if (allowed === null) return
+    if (mode === 'standard') return
     try {
-      const names = ctx.tools.getAll(agent).map(tool => tool.name).filter(toolName => allowed.has(toolName))
+      const names = ctx.tools.getAll(agent).map(tool => tool.name).filter(toolName => !blocksTool(mode, toolName))
       if (names.length > 0) {
         agentState.disposeRestrict = agent.ctx.tools.restrict({ allow: names })
       } else {
@@ -576,9 +584,7 @@ export function apply(ctx, config = {}) {
     try {
       state.disposeGuard = agent.ctx.tools.guard((exec) => {
         const currentMode = readMode(exec.agent?.session ?? agent.session)
-        const allowed = allowedFor(currentMode)
-        if (allowed === null) return undefined
-        if (allowed.has(exec.name)) return undefined
+        if (!blocksTool(currentMode, exec.name)) return undefined
         return { reason: denialReason(currentMode, exec.name) }
       })
     } catch (error) {
@@ -923,7 +929,7 @@ export function apply(ctx, config = {}) {
         const remaining = task.deadlineAt - now
         lines.push(`- 当前任务限时截止：${localTime(task.deadlineAt)}（${remaining >= 0 ? `还剩约 ${Math.max(1, Math.round(remaining / 60000))} 分钟` : `已超时约 ${Math.max(1, Math.round(-remaining / 60000))} 分钟`}）。`)
         lines.push('- 先根据用户提示词快速判断工作量与难度。若明显无法在限时内完成，请在动手前立即提醒用户，并给出缩小范围、延长时间或先做最小可行部分的建议。')
-        lines.push('- 限时是硬约束：接近截止时优先交付当前可用结果，清楚说明未完成部分，不要悄悄超时。')
+        lines.push('- 限时只是提醒，不是硬性约束：不要为了赶时间牺牲质量或谎报完成；需要缩小范围或延长时间时直接向用户说明。')
       }
       if (task.difficulty) {
         lines.push(`- 提示词初判：预计约 ${Math.round(task.difficulty.estimateMinutes)} 分钟（${task.difficulty.level}）。最终以你对任务的理解为准。`)

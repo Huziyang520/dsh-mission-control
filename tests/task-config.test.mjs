@@ -80,5 +80,7 @@ test('heuristic difficulty reacts to prompt weight and marks infeasible', () => 
   assert.equal(hard.level, 'high')
   assert.equal(hard.likelyInfeasible, true)
   assert.match(feasibilityNotice(hard, 5), /限时预警/)
+  assert.match(feasibilityNotice(hard, 5), /不是硬性约束/)
+  assert.doesNotMatch(feasibilityNotice(hard, 5), /限时约束下/)
   assert.equal(heuristicDifficulty('', 5), null)
 })
