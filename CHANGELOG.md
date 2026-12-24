@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 — 2026-12-24
+
+- Re-anchor the collapsed task dock to the Conversation column's own lower-left edge as a 32px border-attached icon handle in the transcript gutter — never the window corner or a card over message text. Collapsed is icon-only; clicking expands a compact summary card with an explicit 收起 control; the expanded preference is persisted as `dockExpanded`.
+- Redesign task settings controls: outline preset chips with a brand-tinted selected state instead of flat grey blocks, hairline section cards, cleaner inputs and a quieter footer.
+- Remove the README preview artwork and `docs/preview.svg`.
+
 ## 1.2.0 — 2026-12-24
 
 - Rename the two custom permissions to 优先回答 / 优先Plan; restore the host permission menu style and only append two rows.

@@ -246,12 +246,13 @@ test('the first pre-step injects a before-you-act feasibility warning for an imp
 test('task presets, draft and inbox preference persist in host state, and default state sits in the package', async () => {
   const env = createEnv()
   const initial = await env.call('GET', 'prefs')
-  assert.deepEqual(initial.value, { draft: null, presets: [], inboxExpanded: false })
+  assert.deepEqual(initial.value, { draft: null, presets: [], inboxExpanded: false, dockExpanded: false })
   const preset = { id: 'custom:1', name: '我的慢节奏', form: defaultFormForTest() }
-  const saved = await env.call('POST', 'prefs', { presets: [preset], draft: { ...preset.form }, inboxExpanded: true })
+  const saved = await env.call('POST', 'prefs', { presets: [preset], draft: { ...preset.form }, inboxExpanded: true, dockExpanded: true })
   assert.equal(saved.ok, true)
   assert.equal(saved.value.presets[0].name, '我的慢节奏')
   assert.equal(saved.value.inboxExpanded, true)
+  assert.equal(saved.value.dockExpanded, true)
   const again = await env.call('GET', 'prefs')
   assert.equal(again.value.presets[0].form.limit.minutes, '60')
   assert.ok(DEFAULT_STATE_DIRECTORY.endsWith(path.join('dsh-mission-control', '.state')))

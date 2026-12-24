@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { TaskPanel } from './task-panel.jsx'
 import { useFocusedSession, useMissionState } from './store.js'
 import { patchPrefs, useMissionPrefs } from './prefs.js'
@@ -73,28 +73,85 @@ function taskChips(task, t, now) {
   return chips
 }
 
+/**
+ * The dock belongs to the Conversation column, never to the window corner and
+ * never to the message column. Find the conversation root (the element that
+ * carries the conversation phase) and pin the handle to its lower-left edge.
+ * The field is the gap between the column edge and the centered transcript
+ * column, so the collapsed handle can sit outside selectable message text.
+ */
+function readDockAnchor() {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return null
+  const flow = document.querySelector('[data-chat-flow]')
+  let root = flow && typeof flow.closest === 'function' ? flow.closest('[data-phase]') : null
+  if (!root) {
+    const header = document.querySelector('[data-slot="conversation.header"]')
+    root = header && typeof header.closest === 'function' ? header.closest('[data-phase]') : null
+  }
+  if (!root) root = document.querySelector('[data-phase="active"], [data-phase="hero"], [data-phase="settling"]')
+  if (!root || typeof root.getBoundingClientRect !== 'function') return null
+  const rect = root.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return null
+  const flowRect = flow && typeof flow.getBoundingClientRect === 'function' ? flow.getBoundingClientRect() : null
+  const gutter = flowRect && flowRect.width > 0 ? Math.max(0, Math.floor(flowRect.left - rect.left)) : 0
+  return {
+    left: Math.round(rect.left),
+    bottom: Math.round(Math.max(0, window.innerHeight - rect.bottom)),
+    gutter,
+  }
+}
+
+function sameAnchor(a, b) {
+  return a === b || (a !== null && b !== null && a.left === b.left && a.bottom === b.bottom && a.gutter === b.gutter)
+}
+
+function useDockAnchor(sessionId) {
+  const [anchor, setAnchor] = useState(() => readDockAnchor())
+  useEffect(() => {
+    let observer = null
+    let observed = null
+    let timer = 0
+    const update = () => {
+      const next = readDockAnchor()
+      setAnchor(previous => sameAnchor(previous, next) ? previous : next)
+    }
+    const attach = () => {
+      const flow = document.querySelector('[data-chat-flow]')
+      let root = flow && typeof flow.closest === 'function' ? flow.closest('[data-phase]') : null
+      if (!root) {
+        const header = document.querySelector('[data-slot="conversation.header"]')
+        root = header && typeof header.closest === 'function' ? header.closest('[data-phase]') : null
+      }
+      if (root !== observed) {
+        if (observer) observer.disconnect()
+        observed = root
+        if (typeof ResizeObserver !== 'undefined' && root) {
+          observer = new ResizeObserver(update)
+          observer.observe(root)
+        }
+      }
+      update()
+    }
+    attach()
+    timer = setInterval(attach, 500)
+    window.addEventListener('resize', attach)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('resize', attach)
+      if (observer) observer.disconnect()
+    }
+  }, [sessionId])
+  return anchor
+}
+
 function MissionForSession({ sessionId, t }) {
   const state = useMissionState(sessionId)
   const prefs = useMissionPrefs()
   const now = useNow(1000)
+  const anchor = useDockAnchor(sessionId)
   const [open, setOpen] = useState(false)
   const [anchorRect, setAnchorRect] = useState(null)
-  const [autoCollapsed, setAutoCollapsed] = useState(false)
-  const [dragPos, setDragPos] = useState(null)
-  const dragRef = useRef(null)
-  const lastDragPos = useRef(null)
   const close = useCallback(() => setOpen(false), [])
-
-  useEffect(() => {
-    if (dragPos === null && prefs?.cardPosition) setDragPos(prefs.cardPosition)
-  }, [prefs?.cardPosition, dragPos])
-
-  useEffect(() => {
-    const check = () => setAutoCollapsed(window.innerWidth < 1180)
-    check()
-    window.addEventListener('resize', check)
-    return () => window.removeEventListener('resize', check)
-  }, [])
 
   const task = state?.task ?? null
   const phase = task?.phase ?? 'idle'
@@ -102,62 +159,47 @@ function MissionForSession({ sessionId, t }) {
   const chips = task ? taskChips(task, t, now) : []
   const statusDot = phase === 'running' || phase === 'armed' || phase === 'paused' || phase === 'ended' ? `mc-${phase}` : ''
   const toneClass = tone => tone === 'error' ? ' mc-chip-error' : tone === 'warn' ? ' mc-chip-warn' : tone === 'strong' ? ' mc-chip-strong' : ''
-  const collapsed = autoCollapsed || prefs?.cardCollapsed === true
-  const pos = dragPos ?? null
-  const style = pos ? { left: pos.x, top: pos.y, bottom: 'auto' } : undefined
+  const expanded = prefs?.dockExpanded === true
 
-  const toggleCollapsed = () => {
-    if (autoCollapsed) return
-    void patchPrefs({ cardCollapsed: !(prefs?.cardCollapsed === true) })
+  const setExpanded = (next) => {
+    if (!next) setOpen(false)
+    void patchPrefs({ dockExpanded: next })
   }
 
-  const startDrag = (event) => {
-    if (event.button !== 0 || autoCollapsed) return
-    if (event.target && typeof event.target.closest === 'function' && event.target.closest('button')) return
-    const card = event.currentTarget.closest('.mc-corner-card')
-    if (!card) return
-    const rect = card.getBoundingClientRect()
-    dragRef.current = { dx: event.clientX - rect.left, dy: event.clientY - rect.top, w: rect.width, h: rect.height }
-    lastDragPos.current = { x: rect.left, y: rect.top }
-    try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* pointer capture unavailable */ }
-    event.preventDefault()
-  }
+  if (anchor === null) return null
 
-  const moveDrag = (event) => {
-    if (!dragRef.current || autoCollapsed) return
-    const { dx, dy, w, h } = dragRef.current
-    const x = Math.min(Math.max(8, event.clientX - dx), Math.max(8, window.innerWidth - w - 8))
-    const y = Math.min(Math.max(8, event.clientY - dy), Math.max(8, window.innerHeight - h - 8))
-    lastDragPos.current = { x, y }
-    setDragPos({ x, y })
-  }
-
-  const endDrag = (event) => {
-    if (!dragRef.current) return
-    dragRef.current = null
-    try { event.currentTarget.releasePointerCapture(event.pointerId) } catch { /* unavailable */ }
-    if (lastDragPos.current) void patchPrefs({ cardPosition: lastDragPos.current })
-  }
+  const cardWidth = Math.max(120, Math.min(236, anchor.gutter - 4))
+  const dockStyle = { left: anchor.left, bottom: anchor.bottom + 12 }
+  const summary = `${t('mc.title')} · ${t(statusKey)}`
+  const tip = `${summary} — ${t('mc.expand')}${chips[0] ? ` · ${chips[0].text}` : ''}`
 
   return (
-    <div className="mc-root mc-corner">
-      <div className={`mc-corner-card${collapsed ? ' mc-collapsed' : ''}`} style={style}>
-        <div className="mc-corner-head" onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>
-          <span className="mc-corner-grip" aria-hidden="true">⋮⋮</span>
-          <span className="mc-brand-icon"><MissionIcon size={15} /></span>
-          <span className="mc-corner-title">{t('mc.title')}</span>
-          <span className={`mc-status-dot ${statusDot}`} aria-hidden="true" />
-          <button type="button" className="mc-corner-toggle" aria-label={collapsed ? t('mc.expand') : t('mc.collapse')}
-            aria-expanded={!collapsed} title={collapsed ? t('mc.expand') : t('mc.collapse')} onClick={toggleCollapsed}>
-            <ChevronIcon size={13} />
-          </button>
-        </div>
-        {!collapsed && (
-          <div className="mc-corner-body">
-            <div className="mc-corner-status">{t(statusKey)}</div>
-            {chips.length > 0 && <div className="mc-corner-chips">{chips.map(chip => <span key={chip.key} className={`mc-chip${toneClass(chip.tone)}`}>{chip.text}</span>)}</div>}
+    <div className="mc-root mc-corner" style={dockStyle}>
+      {!expanded && (
+        <button type="button" className="mc-edge-trigger" data-phase={phase}
+          aria-label={`${t('mc.expand')} ${summary}`} aria-expanded={false} title={tip}
+          onClick={() => setExpanded(true)}>
+          <span className="mc-edge-icon"><MissionIcon size={17} /></span>
+          <span className={`mc-status-dot mc-edge-dot ${statusDot}`} aria-hidden="true" />
+        </button>
+      )}
+      {expanded && (
+        <section className="mc-edge-card" style={{ width: cardWidth }} aria-label={t('mc.title')}>
+          <div className="mc-edge-head">
+            <span className="mc-brand-icon"><MissionIcon size={15} /></span>
+            <span className="mc-edge-title">{t('mc.title')}</span>
+            <span className={`mc-status-dot ${statusDot}`} aria-hidden="true" />
+            <button type="button" className="mc-edge-collapse" aria-label={t('mc.collapse')} title={t('mc.collapse')}
+              onClick={() => setExpanded(false)}>
+              <span>{t('mc.collapse')}</span>
+              <ChevronIcon size={12} className="mc-edge-chev" />
+            </button>
+          </div>
+          <div className="mc-edge-body">
+            <div className="mc-edge-status">{t(statusKey)}</div>
+            {chips.length > 0 && <div className="mc-edge-chips">{chips.map(chip => <span key={chip.key} className={`mc-chip${toneClass(chip.tone)}`}>{chip.text}</span>)}</div>}
             {task?.phase === 'running' && task.limitHit && <span className="mc-chip mc-chip-error">{t('mc.chip.limitHit')}</span>}
-            <button type="button" className={`mc-trigger${open ? ' mc-open' : ''}`} aria-expanded={open}
+            <button type="button" className={`mc-trigger mc-edge-configure${open ? ' mc-open' : ''}`} aria-expanded={open}
               aria-label={t('mc.configure')} title={t('mc.configure')}
               onClick={event => {
                 const rect = event.currentTarget.getBoundingClientRect()
@@ -169,15 +211,14 @@ function MissionForSession({ sessionId, t }) {
               <ChevronIcon size={12} />
             </button>
           </div>
-        )}
-        {collapsed && <div className="mc-corner-status mc-corner-collapsed-status">{t(statusKey)}</div>}
-      </div>
+        </section>
+      )}
       {open && <TaskPanel sessionId={sessionId} state={state} t={t} anchorRect={anchorRect} onClose={close} />}
     </div>
   )
 }
 
-/** Bottom-left corner entry in shell.overlay; follows the visible Session. */
+/** Lower-left edge of the visible Conversation column; follows the active Session. */
 export function MissionDock({ t }) {
   const sessionId = useFocusedSession()
   if (!sessionId) return null

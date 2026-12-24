@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const defaultPreferences = () => ({ draft: null, presets: [], inboxExpanded: false })
+const defaultPreferences = () => ({ draft: null, presets: [], inboxExpanded: false, dockExpanded: false })
 const EMPTY = () => ({ version: 1, sessions: {}, preferences: defaultPreferences() })
 
 export function createStateStore(directory) {

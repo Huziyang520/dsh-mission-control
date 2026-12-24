@@ -989,6 +989,9 @@ export function apply(ctx, config = {}) {
       if (Object.hasOwn(body, 'cardCollapsed') && typeof body.cardCollapsed === 'boolean') {
         prefs.cardCollapsed = body.cardCollapsed
       }
+      if (Object.hasOwn(body, 'dockExpanded') && typeof body.dockExpanded === 'boolean') {
+        prefs.dockExpanded = body.dockExpanded
+      }
       if (Object.hasOwn(body, 'draft')) {
         if (body.draft === null) prefs.draft = null
         else if (isObject(body.draft) && JSON.stringify(body.draft).length <= 60_000) prefs.draft = body.draft

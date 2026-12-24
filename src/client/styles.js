@@ -216,4 +216,68 @@ export const CSS = `
 .mc-panel-drag:active { cursor:grabbing; }
 .mc-root { pointer-events:auto; }
 .mc-panel, .mc-perm-menu, .mc-inbox, .mc-modal-backdrop { pointer-events:auto; }
+
+/* ---------- v1.3 conversation-edge handle + polished task settings ---------- */
+
+/* The dock lives on the Conversation column's own lower-left edge. The
+   collapsed control is only a 32px icon handle in the quiet gutter beside the
+   centered transcript — never a card over message text or a window corner. */
+.mc-corner { position:fixed; left:auto; bottom:auto; width:max-content; max-width:none; z-index:10030; }
+.mc-edge-trigger { position:relative; display:inline-flex; align-items:center; justify-content:center; width:32px; height:32px; padding:0; border:1px solid var(--dsw-alias-border-l2); border-left:0; border-radius:0 12px 12px 0; background:var(--dsw-alias-bg-overlay); color:var(--dsw-alias-label-secondary); box-shadow:3px 4px 14px rgba(0,0,0,.12); cursor:pointer; transition:background .12s ease, color .12s ease, border-color .12s ease, box-shadow .12s ease; }
+.mc-edge-trigger:hover, .mc-edge-trigger:focus-visible { background:var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-overlay)); color:var(--dsw-alias-label-primary); box-shadow:4px 6px 20px rgba(0,0,0,.18); outline:none; }
+.mc-edge-trigger:focus-visible { box-shadow:inset 0 0 0 2px var(--dsw-alias-brand-primary), 4px 6px 20px rgba(0,0,0,.18); }
+.mc-edge-trigger[data-phase="running"] { color:var(--dsw-alias-state-success-primary); }
+.mc-edge-trigger[data-phase="armed"], .mc-edge-trigger[data-phase="paused"] { color:var(--dsw-alias-state-warn-primary); }
+.mc-edge-trigger .mc-edge-dot { position:absolute; top:4px; right:4px; width:7px; height:7px; box-shadow:0 0 0 2px var(--dsw-alias-bg-overlay); }
+.mc-edge-icon { display:inline-flex; }
+.mc-edge-card { display:flex; flex-direction:column; border:1px solid var(--dsw-alias-border-l2); border-left:0; border-radius:0 16px 16px 0; background:var(--dsw-alias-bg-overlay); color:var(--dsw-alias-label-primary); box-shadow:5px 10px 30px rgba(0,0,0,.16); overflow:hidden; }
+.mc-edge-head { display:flex; align-items:center; gap:6px; min-height:36px; padding:8px 8px 7px 12px; border-bottom:1px solid var(--dsw-alias-border-l1); }
+.mc-edge-head .mc-brand-icon { display:inline-flex; flex:0 0 auto; color:var(--dsw-alias-brand-primary); }
+.mc-edge-title { font-size:12.5px; font-weight:650; letter-spacing:.01em; white-space:nowrap; }
+.mc-edge-head .mc-status-dot { margin-left:1px; }
+.mc-edge-collapse { margin-left:auto; display:inline-flex; align-items:center; gap:1px; padding:3px 4px 3px 6px; border:0; border-radius:6px; background:transparent; color:var(--dsw-alias-label-secondary); font-size:11px; line-height:18px; cursor:pointer; }
+.mc-edge-collapse:hover, .mc-edge-collapse:focus-visible { background:var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); color:var(--dsw-alias-label-primary); outline:none; }
+.mc-edge-chev { transform:rotate(180deg); }
+.mc-edge-body { display:flex; flex-direction:column; gap:5px; padding:9px 12px 10px; }
+.mc-edge-status { font-size:11.5px; line-height:16px; color:var(--dsw-alias-label-secondary); }
+.mc-edge-chips { display:flex; flex-direction:column; align-items:flex-start; gap:2px; }
+.mc-edge-chips .mc-chip { border-color:transparent; background:transparent; padding:0; line-height:16px; }
+.mc-edge-card .mc-trigger { width:100%; justify-content:center; margin-top:2px; height:29px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:transparent; color:var(--dsw-alias-label-primary); box-shadow:none; }
+.mc-edge-card .mc-trigger:hover, .mc-edge-card .mc-trigger:focus-visible { background:var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); color:var(--dsw-alias-label-primary); }
+.mc-edge-card .mc-trigger.mc-open { border-color:var(--dsw-alias-brand-primary); box-shadow:none; }
+
+/* Preset pills: quiet outline chips instead of flat grey blocks. Selection is
+   a brand ring + soft brand tint + a small dot, so the state reads at a glance. */
+.mc-presets { gap:6px; }
+.mc-presets > .mc-section-title { margin-right:2px; color:var(--dsw-alias-label-secondary); font-size:11px; font-weight:600; letter-spacing:.02em; }
+.mc-preset { display:inline-flex; align-items:center; gap:5px; min-height:26px; height:26px; padding:0 11px; border:1px solid var(--dsw-alias-border-l2); border-radius:999px; background:transparent; color:var(--dsw-alias-label-secondary); font-size:12px; line-height:18px; cursor:pointer; transition:background .12s ease, border-color .12s ease, color .12s ease; }
+.mc-preset:hover { border-color:var(--dsw-alias-border-l1); background:var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); color:var(--dsw-alias-label-primary); }
+.mc-preset.mc-selected { border-color:var(--dsw-alias-brand-primary); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); color:var(--dsw-alias-label-primary); font-weight:600; }
+.mc-preset.mc-selected::before { content:''; width:5px; height:5px; border-radius:50%; background:var(--dsw-alias-brand-primary); flex:0 0 auto; }
+.mc-preset-add { border-style:dashed; background:transparent; color:var(--dsw-alias-label-secondary); font-weight:500; }
+.mc-preset-custom { display:inline-flex; align-items:center; border:1px solid var(--dsw-alias-border-l2); border-radius:999px; background:transparent; box-shadow:none; }
+.mc-preset-custom.mc-selected { border-color:var(--dsw-alias-brand-primary); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); box-shadow:none; }
+.mc-preset-custom .mc-preset-main { display:inline-flex; align-items:center; height:24px; padding:0 2px 0 11px; color:var(--dsw-alias-label-secondary); font-size:12px; }
+.mc-preset-custom.mc-selected .mc-preset-main { color:var(--dsw-alias-label-primary); font-weight:600; }
+.mc-preset-custom .mc-preset-delete { width:22px; height:24px; }
+
+/* Task settings controls: one quiet system — hairline cards, white fields with
+   a clear focus ring, no blanket grey fills. */
+.mc-section { border:1px solid var(--dsw-alias-border-l1); border-radius:12px; background:transparent; padding:11px 12px 12px; gap:8px; }
+.mc-section-title { letter-spacing:.01em; }
+.mc-section-hint { color:var(--dsw-alias-label-secondary); }
+.mc-label-toggle { font-size:12.5px; }
+.mc-input, .mc-select, .mc-textarea { border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:var(--dsw-alias-bg-base); transition:border-color .12s ease, box-shadow .12s ease; }
+.mc-input:hover, .mc-select:hover, .mc-textarea:hover { border-color:var(--dsw-alias-border-l1); }
+.mc-input, .mc-select { height:30px; padding:0 8px; }
+.mc-input[type="number"] { width:68px; }
+.mc-textarea { min-height:44px; padding:6px 8px; border-radius:8px; }
+.mc-reminder-card { border:1px solid var(--dsw-alias-border-l1); border-radius:10px; padding:8px 9px; gap:6px; background:color-mix(in srgb, var(--dsw-alias-bg-base) 55%, transparent); }
+.mc-reminder-top { gap:7px; }
+.mc-empty { padding:4px 2px 2px; }
+.mc-btn { border-radius:8px; font-weight:500; transition:background .12s ease, color .12s ease; }
+.mc-btn-quiet { color:var(--dsw-alias-label-secondary); }
+.mc-btn-quiet:hover:not(:disabled) { color:var(--dsw-alias-label-primary); }
+.mc-panel-foot { padding:11px 16px 13px; background:color-mix(in srgb, var(--dsw-alias-bg-base) 30%, transparent); }
+.mc-feedback.mc-ok { color:var(--dsw-alias-state-success-primary); }
 `
