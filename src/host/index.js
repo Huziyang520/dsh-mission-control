@@ -47,10 +47,6 @@ const MAX_TIMEOUT = 2_000_000_000
 /** Pseudo Session for a new conversation whose real Session does not exist yet. */
 const NEW_CONVERSATION_SESSION = '__new_conversation__'
 
-/** Tools allowed while "优先回答" is active: read-only lookup and our own inbox tool. */
-const ANSWER_TOOLS = new Set([
-  'read', 'glob', 'grep', 'web_search', 'web_fetch', 'ask_user_question', 'skill', TOOL_NAME,
-])
 /** Tools allowed while "优先Plan" is active: no edits, no shell, no subagents. */
 const PLAN_TOOLS = new Set([
   'read', 'glob', 'grep', 'web_search', 'web_fetch', 'ask_user_question', 'skill', TOOL_NAME,
@@ -100,8 +96,8 @@ function modePrompt(mode) {
   if (mode === 'answer-only') {
     return [
       '## Mission Control 会话权限：优先回答',
-      '- 只依据此前的对话与任务进展回答；不要主动继续任务、不要执行命令、不要修改任何文件。',
-      '- 除非确实无法确认必要事实，否则不要调用工具；确需核实时只能使用只读查询工具。被拒绝的工具调用不要重试。',
+      '- 只依据此前的对话与任务进展回答；不要主动继续任务。',
+      '- 以回答为主：能不调用工具就不调用；不要主动执行命令或修改文件（工具不再被强制禁用）。',
       '- 回答尽量精简，直接给结论；不要列出后续计划，也不要询问是否继续。',
     ].join('\n')
   }
@@ -540,7 +536,8 @@ export function apply(ctx, config = {}) {
   }
 
   function allowedFor(mode) {
-    return mode === 'answer-only' ? ANSWER_TOOLS : mode === 'plan-only' ? PLAN_TOOLS : null
+    // 优先回答 keeps its prompt-level setting only; it no longer disables tools.
+    return mode === 'plan-only' ? PLAN_TOOLS : null
   }
 
   function detachRestriction(agentState) {
@@ -721,7 +718,7 @@ export function apply(ctx, config = {}) {
     if (mode === 'plan-only' && previousMode === 'standard' && entry.prePlanPreset == null && permission) {
       try { entry.prePlanPreset = permission.current(session) } catch { entry.prePlanPreset = null }
     }
-    if (permission) {
+    if (permission && mode === 'plan-only') {
       try { permission.set(session, 'read-only') } catch { /* fall through to guard; hard restrictions still apply */ }
     }
     session.append('permission/preset', { preset: mode })

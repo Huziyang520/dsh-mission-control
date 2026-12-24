@@ -158,6 +158,14 @@ test('mode routes switch permission, guard and restrict tools', async () => {
   assert.equal(env.agent.guardDenies('write'), false)
   assert.equal(env.agent.allowedNames(), null)
 
+  const answer = await env.call('POST', 'mode', { sessionId: 's1', mode: 'answer-only' })
+  assert.equal(answer.ok, true)
+  assert.equal(answer.value.mode, 'answer-only')
+  assert.equal(env.permission.current(), 'workspace-write')
+  assert.equal(env.agent.guardDenies('write'), false)
+  assert.equal(env.agent.guardDenies('pwsh'), false)
+  assert.equal(env.agent.allowedNames(), null)
+
   const plan = await env.call('POST', 'mode', { sessionId: 's1', mode: 'plan-only' })
   assert.equal(plan.ok, true)
   assert.equal(plan.value.mode, 'plan-only')

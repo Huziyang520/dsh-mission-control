@@ -298,5 +298,7 @@ export const CSS = `
 .mc-btn-quiet { color:var(--dsw-alias-label-secondary); }
 .mc-btn-quiet:hover:not(:disabled) { color:var(--dsw-alias-label-primary); }
 .mc-panel-foot { padding:11px 16px 13px; background:color-mix(in srgb, var(--dsw-alias-bg-base) 30%, transparent); }
+.mc-preset-savebar { display:flex; align-items:center; gap:10px; padding:10px 16px; border-top:1px solid var(--dsw-alias-border-l1); background:color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent); }
+.mc-preset-savebar-text { flex:1; min-width:0; font-size:12px; font-weight:600; color:var(--dsw-alias-label-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .mc-feedback.mc-ok { color:var(--dsw-alias-state-success-primary); }
 `

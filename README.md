@@ -41,12 +41,12 @@
 
 | 选项 | 行为 |
 |---|---|
-| 优先回答 | 只依据已有对话与任务进展作答；不主动继续任务。通过按 Agent 作用域的工具 guard + 工具可见性限制，禁止命令、写入、子 Agent 等操作，只保留只读查询和必要的提问工具。提示词要求回答尽量精简，只有确实无法确认时才做只读查询。 |
+| 优先回答 | 只依据已有对话与任务进展作答；不主动继续任务，回答尽量精简。**不再禁用任何工具**（不注册工具 guard/restrict，也不改内建权限预设）；「优先回答」只保留为提示词设定。 |
 | 优先Plan | 只读规划。禁止修改任何文件和执行命令，同样通过工具 guard 强制。提示词要求输出较短的方案摘要、遇到需要拍板的点直接问用户，并且不要执行。回答结束后在输入框下方出现 Plan 按钮。 |
 
-二者都先把内建权限切到 `read-only`（如果当前部署配置了该预设），再记录一个只属于本插件的 `permission/preset` 标记。再次选择内建预设、或使用内建 `/permission <preset>` 命令，都会退出特殊模式。完全权限与自动审查仍保留原版的双重确认（勾选风险确认后才可启用）。
+二者都记录一个只属于本插件的 `permission/preset` 标记。优先Plan 仍会把内建权限切到 `read-only`；优先回答不改内建权限预设，工具按你原来的权限设置照常可用。再次选择内建预设、或使用内建 `/permission <preset>` 命令，都会退出特殊模式。完全权限与自动审查仍保留原版的双重确认（勾选风险确认后才可启用）。
 
-> 如果部署没有配置 `read-only` 预设，模式提示、工具 guard 和工具白名单仍然生效：修改类/命令类工具仍会被拒绝；只是沙箱旋钮不会被改名。
+> 如果部署没有配置 `read-only` 预设，优先Plan 的提示词、工具 guard 和工具白名单仍然生效：修改类/命令类工具仍会被拒绝；只是沙箱旋钮不会被改名。优先回答没有这类强制限制。
 
 ### 优先Plan 的按钮流程
 
@@ -91,7 +91,7 @@ Host 可选的 `config.stateDirectory` 可覆盖状态目录。默认状态放�
 
 ## 设计要点与边界
 
-- **模式是硬限制**：在 `agent/created` 时给每个 Agent 的 `agent.ctx.tools` 注册 `guard`，并按模式用 `restrict({allow})` 隐藏所有不在白名单内的工具。白名单：`read`、`glob`、`grep`、`web_search`、`web_fetch`、`ask_user_question`、`skill`、`mission_control_report`。第三方 MCP 的只读工具默认不在白名单内（会被隐藏/拒绝），这是为了让「优先回答/优先Plan」不意外获得写入能力。
+- **优先Plan 是硬限制，优先回答只是提示词设定**：`agent/created` 时给每个 Agent 的 `agent.ctx.tools` 注册 `guard`，并按 `plan-only` 用 `restrict({allow})` 隐藏所有不在白名单内的工具。白名单：`read`、`glob`、`grep`、`web_search`、`web_fetch`、`ask_user_question`、`skill`、`mission_control_report`。第三方 MCP 的只读工具默认不在白名单内（会被隐藏/拒绝）。**优先回答不注册 guard、不做 restrict、不切成 read-only**，工具权限完全跟随你当前的内建权限预设；它只留下包含「只依据此前进展回答、不主动继续任务、回答精简」的提示词。
 - **模式持久化**：模式记录在已有事件类型 `permission/preset` 上的插件自有值（`answer-only` / `plan-only`）。从会话日志最后一条还原，因此恢复会话仍然有效；离开时写回正常 preset 标记。不新增 Session 事件类型。
 - **不打断汇报**：定时汇报使用 `agent.steer()`（下一步边界）而不是 `followup()`（新 turn）；写入收件箱是工具调用，不调用 `ask_user_question`，不改变 Agent 的等待状态。
 - **任务限时≠任务定时结束**：限时是「约束 + 提醒 + 动手前预警」，到点不会杀任务；定时结束才是 `agent.cancel` 直接终止。两者可以一起用，也可以只用其一。

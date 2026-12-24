@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.10 — 2026-12-24
+
+- Move 保存修改 out of the crowded preset-chip row into a full-width bar at the bottom of the configure dialog (it now names the selected preset and sits right above the footer).
+- 优先回答 no longer disables tools: no tool guard/restrict whitelist and it no longer forces the built-in read-only permission. Its prompt-level 「优先回答设定」 (answer from prior progress, don't continue the task, be concise) is kept; 优先Plan is still hard-restricted as before.
+
 ## 1.3.9 — 2026-12-24
 
 - Stop 添加提醒 from clearing `presetId` back to 无预设（不保存）; editing a selected preset (including adding a reminder) now keeps it selected, so the 保存修改 button stays available. Require a page refresh after installing so the new client bundle is loaded.

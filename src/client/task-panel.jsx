@@ -168,6 +168,7 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
     setPresetFeedback({ kind: 'ok', text: t('panel.preset.updated') })
     void patchPrefs({ presets: next })
   }
+  const selectedCustomPreset = customPresets.find(preset => preset.id === form.presetId) ?? null
 
   const startPanelDrag = (event) => {
     if (event.button !== 0) return
@@ -233,10 +234,6 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
                 onClick={() => deletePreset(preset.id)}><CloseIcon size={11} /></button>
             </span>
           ))}
-          {customPresets.some(preset => preset.id === form.presetId) && (
-            <button type="button" className="mc-preset mc-preset-update" title={t('panel.preset.updateHint')}
-              onClick={updateSelectedPreset}>{t('panel.preset.update')}</button>
-          )}
           <button type="button" className="mc-preset mc-preset-add" onClick={beginPresetSave}><PlusIcon size={11} />{t('panel.preset.add')}</button>
         </div>
         {showPresetSave && (
@@ -342,6 +339,16 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
           </div>
         </section>
       </div>
+
+      {selectedCustomPreset && (
+        <div className="mc-preset-savebar">
+          <span className="mc-preset-savebar-text" title={t('panel.preset.updateHint')}>
+            {t('mc.preset.current', { name: selectedCustomPreset.name })}
+          </span>
+          {presetFeedback && <span className={`mc-feedback ${presetFeedback.kind === 'ok' ? 'mc-ok' : 'mc-bad'}`} role="status">{presetFeedback.text}</span>}
+          <button type="button" className="mc-btn mc-btn-primary" onClick={updateSelectedPreset}>{t('panel.preset.update')}</button>
+        </div>
+      )}
 
       <div className="mc-panel-foot">
         {feedback !== null && <span className={`mc-feedback ${feedback.kind === 'ok' ? 'mc-ok' : 'mc-bad'}`} role="status">{feedback.text}</span>}
