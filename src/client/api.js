@@ -37,6 +37,7 @@ export const api = {
   mode: (sessionId, payload) => request('POST', 'mode', { sessionId, ...payload }),
   setTask: (sessionId, config) => request('POST', 'task', { sessionId, config }),
   stopTask: sessionId => request('POST', 'task/stop', { sessionId }),
+  cancelTask: sessionId => request('POST', 'task/cancel', { sessionId }),
   readInbox: sessionId => request('POST', 'inbox/read', { sessionId }),
   clearInbox: sessionId => request('POST', 'inbox/clear', { sessionId }),
   requestPlan: (sessionId, path, turn) => request('POST', 'plan/request', { sessionId, path, turn }),

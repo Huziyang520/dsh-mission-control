@@ -1126,6 +1126,25 @@ export function apply(ctx, config = {}) {
       success(res, publicState(sessionId))
     },
 
+    'POST task/cancel': async (req, res) => {
+      const body = await readJsonBody(req)
+      const sessionId = bodySession(body)
+      if (!sessionId || !getSession(sessionId)) return failure(res, 'session-not-found', '找不到这个会话', 404)
+      const entry = store.forSession(sessionId, false)
+      const task = entry?.task
+      if (!task || (task.phase !== 'running' && task.phase !== 'paused')) {
+        return failure(res, 'no-active-task', '当前没有正在进行的任务', 409)
+      }
+      const agent = getAgent(sessionId)
+      finishTask(sessionId, 'manual-cancel')
+      try {
+        if (agent && agent.status === 'running') agent.cancel({ kind: 'hook', reason: 'mission-control:manual-cancel' })
+      } catch (error) {
+        ctx.logger?.warn?.('dsh-mission-control: manual cancel failed: %o', error)
+      }
+      success(res, publicState(sessionId))
+    },
+
     'POST inbox/read': async (req, res) => {
       const body = await readJsonBody(req)
       const sessionId = bodySession(body)

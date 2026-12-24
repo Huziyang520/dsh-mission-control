@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.4 — 2026-12-24
+
+- Add the expanded dock's **取消任务** button while a task rhythm is running/paused: it ends the round and cancels the live Agent (`task/cancel`, hook reason `mission-control:manual-cancel`). The saved rhythm returns to armed and does not resume the aborted turn.
+
 ## 1.3.3 — 2026-12-24
 
 - Fix a late timer race: after the transcript reaches `turn/end`, a due report timer is now marked skipped instead of calling `agent.steer` and injecting a report prompt after the task already completed. Timer callbacks also verify the snapshot's last turn boundary is not `turn/end` before steering.

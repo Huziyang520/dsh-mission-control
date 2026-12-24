@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { TaskPanel } from './task-panel.jsx'
-import { NEW_CONVERSATION_SESSION, useFocusedSession, useMissionState } from './store.js'
+import { api } from './api.js'
+import { applySnapshot, NEW_CONVERSATION_SESSION, useFocusedSession, useMissionState } from './store.js'
 import { patchPrefs, useMissionPrefs } from './prefs.js'
 import { ChevronIcon, ClockIcon, MissionIcon } from './icons.jsx'
 import { PRESETS, formToConfig } from './task-form.js'
@@ -163,6 +164,8 @@ function MissionForSession({ sessionId, t }) {
   const anchor = useDockAnchor(sessionId)
   const [open, setOpen] = useState(false)
   const [anchorRect, setAnchorRect] = useState(null)
+  const [canceling, setCanceling] = useState(false)
+  const [cancelError, setCancelError] = useState(null)
   const close = useCallback(() => setOpen(false), [])
 
   const task = state?.task ?? null
@@ -172,10 +175,21 @@ function MissionForSession({ sessionId, t }) {
   const statusDot = phase === 'running' || phase === 'armed' || phase === 'paused' || phase === 'ended' ? `mc-${phase}` : ''
   const toneClass = tone => tone === 'error' ? ' mc-chip-error' : tone === 'warn' ? ' mc-chip-warn' : tone === 'strong' ? ' mc-chip-strong' : ''
   const expanded = prefs?.dockExpanded === true
+  const active = task?.phase === 'running' || task?.phase === 'paused'
 
   const setExpanded = (next) => {
     if (!next) setOpen(false)
     void patchPrefs({ dockExpanded: next })
+  }
+
+  const cancelTask = async () => {
+    if (canceling) return
+    setCanceling(true)
+    setCancelError(null)
+    const result = await api.cancelTask(sessionId)
+    setCanceling(false)
+    if (result.ok) applySnapshot(sessionId, result.value)
+    else setCancelError(result.message)
   }
 
   if (anchor === null) return null
@@ -214,6 +228,12 @@ function MissionForSession({ sessionId, t }) {
             <div className="mc-edge-preset" title={t('mc.preset.current', { name: presetLabel(task, prefs, t) })}>{t('mc.preset.current', { name: presetLabel(task, prefs, t) })}</div>
             {chips.length > 0 && <div className="mc-edge-chips">{chips.map(chip => <span key={chip.key} className={`mc-chip${toneClass(chip.tone)}`}>{chip.text}</span>)}</div>}
             {task?.phase === 'running' && task.limitHit && <span className="mc-chip mc-chip-error">{t('mc.chip.limitHit')}</span>}
+            {active && (
+              <button type="button" className="mc-edge-cancel" disabled={canceling} onClick={cancelTask}>
+                {canceling ? t('mc.canceling') : t('mc.cancelTask')}
+              </button>
+            )}
+            {cancelError !== null && <div className="mc-edge-error" role="status">{t('mc.cancelFailed', { message: cancelError })}</div>}
             <button type="button" className={`mc-trigger mc-edge-configure${open ? ' mc-open' : ''}`} aria-expanded={open}
               aria-label={t('mc.configure')} title={t('mc.configure')}
               onClick={event => {

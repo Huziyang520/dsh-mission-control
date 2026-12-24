@@ -247,6 +247,10 @@ export const CSS = `
 .mc-edge-card .mc-trigger { width:100%; justify-content:center; margin-top:2px; height:29px; border:1px solid var(--dsw-alias-border-l2); border-radius:8px; background:transparent; color:var(--dsw-alias-label-primary); box-shadow:none; }
 .mc-edge-card .mc-trigger:hover, .mc-edge-card .mc-trigger:focus-visible { background:var(--dsw-alias-interactive-bg-hover, var(--dsw-alias-bg-layer-2)); color:var(--dsw-alias-label-primary); }
 .mc-edge-card .mc-trigger.mc-open { border-color:var(--dsw-alias-brand-primary); box-shadow:none; }
+.mc-edge-cancel { width:100%; height:29px; display:inline-flex; align-items:center; justify-content:center; border:1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, var(--dsw-alias-border-l2)); border-radius:8px; background:transparent; color:var(--dsw-alias-state-error-primary); font-size:12px; cursor:pointer; }
+.mc-edge-cancel:hover:not(:disabled) { background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent); }
+.mc-edge-cancel:disabled { opacity:.55; cursor:default; }
+.mc-edge-error { font-size:10.5px; line-height:15px; color:var(--dsw-alias-state-error-primary); overflow-wrap:anywhere; }
 
 /* Preset pills: quiet outline chips instead of flat grey blocks. Selection is
    a brand ring + soft brand tint + a small dot, so the state reads at a glance. */
