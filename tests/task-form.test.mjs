@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PRESETS, defaultForm, formFromConfig, formToConfig, presetForm, toLocalInput, toPresetForm } from '../src/client/task-form.js'
+import { PRESETS, addReminder, defaultForm, formFromConfig, formToConfig, presetForm, toLocalInput, toPresetForm } from '../src/client/task-form.js'
 
 test('defaults are a valid focus preset that includes limit, reminder, end and report', () => {
   const built = formToConfig(defaultForm())
@@ -51,4 +51,9 @@ test('toPresetForm turns an absolute deadline into reusable relative minutes', (
   assert.equal(frozen.form.limit.mode, 'duration')
   assert.ok(Number(frozen.form.limit.minutes) >= 29 && Number(frozen.form.limit.minutes) <= 30)
   assert.equal(frozen.form.presetId, null)
+})
+
+test('addReminder keeps the selected custom preset', () => {
+  const form = { ...presetForm('focus60'), presetId: 'custom:1' }
+  assert.equal(addReminder(form).presetId, 'custom:1')
 })

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.9 — 2026-12-24
+
+- Stop 添加提醒 from clearing `presetId` back to 无预设（不保存）; editing a selected preset (including adding a reminder) now keeps it selected, so the 保存修改 button stays available. Require a page refresh after installing so the new client bundle is loaded.
+
 ## 1.3.8 — 2026-12-24
 
 - Save edits to a custom preset: selecting a custom preset now shows a 保存修改 button that writes the current form back to that preset (previously only 新增预设 existed, so an edited preset could not be saved).

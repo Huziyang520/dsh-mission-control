@@ -163,7 +163,6 @@ export function formToConfig(form) {
 export function addReminder(form) {
   return {
     ...form,
-    presetId: null,
     reminders: [...form.reminders, { id: newId(), enabled: true, kind: 'after-start', minutes: '30', text: '任务已进行{elapsed}，请加快进度。' }],
   }
 }

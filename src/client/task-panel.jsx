@@ -268,7 +268,7 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
           <div className="mc-section-head">
             <span className="mc-section-title">{t('panel.reminders.title')}</span>
             <button type="button" className="mc-btn mc-btn-quiet mc-btn-icon" style={{ marginLeft: 'auto' }}
-              onClick={() => setForm(previous => addReminderToForm({ ...previous, presetId: null }))}>
+              onClick={() => setForm(previous => addReminderToForm(previous))}>
               <PlusIcon size={14} />{t('panel.reminders.add')}
             </button>
           </div>
