@@ -89,7 +89,9 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
     return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  const patch = (updater) => { setForm(previous => updater({ ...previous, presetId: null })) }
+  // Editing a preset's fields keeps that preset selected; a keystroke must
+  // not drop the user back to「无预设（不保存）」.
+  const patch = (updater) => { setForm(previous => updater(previous)) }
 
   const apply = async () => {
     if (busy) return

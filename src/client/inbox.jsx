@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import { api } from './api.js'
-import { applySnapshot, useFocusedSession, useMissionState } from './store.js'
+import { applySnapshot, NEW_CONVERSATION_SESSION, useFocusedSession, useMissionState } from './store.js'
 import { patchPrefs, useMissionPrefs } from './prefs.js'
 import { BellIcon, CloseIcon } from './icons.jsx'
 
@@ -26,8 +26,6 @@ function InboxForSession({ sessionId, t }) {
 
   const ordered = useMemo(() => [...inbox].sort((left, right) => (right.ts ?? 0) - (left.ts ?? 0)), [inbox])
 
-  if (inbox.length === 0) return null
-
   const clear = async () => {
     const result = await api.clearInbox(sessionId)
     if (result.ok) applySnapshot(sessionId, result.value)
@@ -39,7 +37,7 @@ function InboxForSession({ sessionId, t }) {
         <button type="button" className="mc-inbox-pill" aria-label={`${t('inbox.title')} ${inbox.length}`} aria-expanded="false" onClick={() => setExpanded(true)}>
           <span className="mc-plan-icon"><BellIcon size={16} /></span>
           <span>{t('inbox.title')}</span>
-          <span className="mc-inbox-count">{t('inbox.badge', { count: inbox.length })}</span>
+          <span className="mc-inbox-count">{inbox.length === 0 ? t('inbox.emptyShort') : t('inbox.badge', { count: inbox.length })}</span>
           {unread > 0 && <span className="mc-inbox-unread">{t('inbox.unread', { count: unread })}</span>}
         </button>
       </div>
@@ -56,6 +54,7 @@ function InboxForSession({ sessionId, t }) {
           <button type="button" className="mc-btn mc-btn-quiet mc-btn-icon" aria-label={t('inbox.collapse')} onClick={() => setExpanded(false)}><CloseIcon size={15} /></button>
         </div>
         <div className="mc-inbox-body">
+          {inbox.length === 0 && <div className="mc-inbox-empty">{t('inbox.empty')}</div>}
           {ordered.map(message => (
             <article key={message.id} className={`mc-inbox-message${message.read ? '' : ' mc-unread'}`}>
               <div className="mc-inbox-meta">
@@ -75,7 +74,6 @@ function InboxForSession({ sessionId, t }) {
 }
 
 export function InboxOverlay({ t }) {
-  const sessionId = useFocusedSession()
-  if (!sessionId) return null
+  const sessionId = useFocusedSession() ?? NEW_CONVERSATION_SESSION
   return <InboxForSession key={sessionId} sessionId={sessionId} t={t} />
 }

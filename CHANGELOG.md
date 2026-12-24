@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.2 — 2026-12-24
+
+- New-conversation hero can fully expand the task dock (no transcript gutter means use full card width, not a 120px clamp).
+- Keep the chosen preset selected while editing its fields; widen number inputs (88px, reminder 82px); show the current preset (or 无预设) in the dock card.
+- Inbox is permanently shown; with no reports the pill shows Empty and the opened panel shows the empty-state text.
+- README: document the in-place overwrite update path in Add plugin (no delete/reinstall, keep `.state` data).
+
 ## 1.3.1 — 2026-12-24
 
 - A brand-new conversation without a Session id now gets the same task rhythm entry: ComposerDock publishes a new-conversation placeholder, the host supports its armed task, and the first user message adopts the rhythm into the real Session and starts timing.

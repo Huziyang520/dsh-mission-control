@@ -3,6 +3,7 @@ import { TaskPanel } from './task-panel.jsx'
 import { NEW_CONVERSATION_SESSION, useFocusedSession, useMissionState } from './store.js'
 import { patchPrefs, useMissionPrefs } from './prefs.js'
 import { ChevronIcon, ClockIcon, MissionIcon } from './icons.jsx'
+import { PRESETS, formToConfig } from './task-form.js'
 
 function useNow(interval = 1000) {
   const [now, setNow] = useState(() => Date.now())
@@ -105,6 +106,17 @@ function sameAnchor(a, b) {
   return a === b || (a !== null && b !== null && a.left === b.left && a.bottom === b.bottom && a.gutter === b.gutter)
 }
 
+function presetLabel(task, prefs, t) {
+  if (!task?.config) return t('mc.preset.none')
+  const matches = (form) => {
+    try { const built = formToConfig(form); return built.ok && JSON.stringify(built.config) === JSON.stringify(task.config) }
+    catch { return false }
+  }
+  for (const preset of PRESETS) if (matches(preset.form)) return t(preset.labelKey)
+  for (const preset of prefs?.presets ?? []) if (preset?.name && matches(preset.form)) return preset.name
+  return t('mc.preset.none')
+}
+
 function useDockAnchor(sessionId) {
   const [anchor, setAnchor] = useState(() => readDockAnchor())
   useEffect(() => {
@@ -168,7 +180,9 @@ function MissionForSession({ sessionId, t }) {
 
   if (anchor === null) return null
 
-  const cardWidth = Math.max(120, Math.min(236, anchor.gutter - 4))
+  // A new-conversation hero has no transcript column yet, so its gutter is 0:
+  // let the card use its full width there instead of clamping it to the gutter.
+  const cardWidth = anchor.gutter > 0 ? Math.max(120, Math.min(236, anchor.gutter - 4)) : 236
   const dockStyle = { left: anchor.left, bottom: anchor.bottom + 12 }
   const summary = `${t('mc.title')} · ${t(statusKey)}`
   const tip = `${summary} — ${t('mc.expand')}${chips[0] ? ` · ${chips[0].text}` : ''}`
@@ -197,6 +211,7 @@ function MissionForSession({ sessionId, t }) {
           </div>
           <div className="mc-edge-body">
             <div className="mc-edge-status">{t(statusKey)}</div>
+            <div className="mc-edge-preset" title={t('mc.preset.current', { name: presetLabel(task, prefs, t) })}>{t('mc.preset.current', { name: presetLabel(task, prefs, t) })}</div>
             {chips.length > 0 && <div className="mc-edge-chips">{chips.map(chip => <span key={chip.key} className={`mc-chip${toneClass(chip.tone)}`}>{chip.text}</span>)}</div>}
             {task?.phase === 'running' && task.limitHit && <span className="mc-chip mc-chip-error">{t('mc.chip.limitHit')}</span>}
             <button type="button" className={`mc-trigger mc-edge-configure${open ? ' mc-open' : ''}`} aria-expanded={open}

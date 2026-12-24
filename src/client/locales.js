@@ -50,6 +50,8 @@ export const zh = {
   'mc.chip.report': '汇报 {value}',
   'mc.chip.limitHit': '已到限时',
   'mc.chip.next': '下次 {time}',
+  'mc.preset.current': '当前预设：{name}',
+  'mc.preset.none': '无预设',
   'mc.countdown.remaining': '剩余 {time}',
   'mc.countdown.overdue': '已超时 {time}',
   'mc.countdown.toEnd': '距结束 {time}',
@@ -130,6 +132,7 @@ export const zh = {
 
   'inbox.title': '对话收件箱',
   'inbox.badge': '{count}',
+  'inbox.emptyShort': '空',
   'inbox.unread': '{count} 条未读',
   'inbox.empty': '还没有汇报。定时汇报会出现在这里。',
   'inbox.collapse': '收起',
@@ -189,6 +192,8 @@ export const en = {
   'mc.chip.report': 'Report {value}',
   'mc.chip.limitHit': 'Limit reached',
   'mc.chip.next': 'Next {time}',
+  'mc.preset.current': 'Preset: {name}',
+  'mc.preset.none': 'No preset',
   'mc.countdown.remaining': '{time} left',
   'mc.countdown.overdue': '{time} over',
   'mc.countdown.toEnd': '{time} to end',
@@ -268,6 +273,7 @@ export const en = {
 
   'inbox.title': 'Conversation inbox',
   'inbox.badge': '{count}',
+  'inbox.emptyShort': 'Empty',
   'inbox.unread': '{count} unread',
   'inbox.empty': 'No reports yet. Scheduled reports will appear here.',
   'inbox.collapse': 'Collapse',
