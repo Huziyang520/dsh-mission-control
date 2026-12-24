@@ -200,7 +200,7 @@ test('task rhythm schedules a reminder, scheduled report and auto-end', async ()
   assert.equal(env.agent.cancels.length, 1)
   assert.equal(env.agent.cancels[0].kind, 'hook')
   const state = await env.call('GET', 'state?sessionId=s1')
-  assert.equal(state.value.task.phase, 'armed')
+  assert.equal(state.value.task.phase, 'off')
   assert.equal(state.value.task.nextEvents.length, 0)
 })
 
@@ -281,7 +281,7 @@ test('task rhythm pauses for a user question and resumes; natural completion sto
   assert.ok(resumed.deadlineAt > before.deadlineAt + 20)
   env.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
   const ended = (await env.call('GET', 'state?sessionId=s1')).value.task
-  assert.equal(ended.phase, 'armed')
+  assert.equal(ended.phase, 'off')
   assert.equal(ended.nextEvents.length, 0)
 })
 
@@ -324,11 +324,26 @@ test('manual cancel during a task finishes the round and cancels the running age
   env.session.append('user/message', userMessage('开始任务', 'u1'))
   const result = await env.call('POST', 'task/cancel', { sessionId: 's1' })
   assert.equal(result.ok, true)
-  assert.equal(result.value.task.phase, 'armed')
+  assert.equal(result.value.task.phase, 'off')
   assert.equal(env.agent.cancels.length, 1)
   assert.equal(env.agent.cancels[0].reason, 'mission-control:manual-cancel')
   env.session.append('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })
-  assert.equal((await env.call('GET', 'state?sessionId=s1')).value.task.phase, 'armed')
+  assert.equal((await env.call('GET', 'state?sessionId=s1')).value.task.phase, 'off')
+})
+
+test('task switch turns an off rhythm back to armed and turning it off preserves the preset', async () => {
+  const env = createEnv()
+  env.agent.status = 'running'
+  await env.call('POST', 'task', { sessionId: 's1', config: { limit: { mode: 'duration', minutes: 1 } } })
+  env.session.append('user/message', userMessage('开始任务', 'u1'))
+  env.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  assert.equal((await env.call('GET', 'state?sessionId=s1')).value.task.phase, 'off')
+  assert.equal((await env.call('GET', 'state?sessionId=s1')).value.task.config.limit.minutes, 1)
+  const on = await env.call('POST', 'task/toggle', { sessionId: 's1', enabled: true })
+  assert.equal(on.value.task.phase, 'armed')
+  const off = await env.call('POST', 'task/toggle', { sessionId: 's1', enabled: false })
+  assert.equal(off.value.task.phase, 'off')
+  assert.equal(off.value.task.config.limit.minutes, 1)
 })
 
 test('Plan-only button flow writes a Markdown file and then restores a writable preset', async () => {

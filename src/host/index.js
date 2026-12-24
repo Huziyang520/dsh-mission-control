@@ -441,10 +441,10 @@ export function apply(ctx, config = {}) {
   function finishTask(sessionId, reason = 'completed') {
     const entry = store.forSession(sessionId, false)
     const task = entry?.task
-    if (!task || (task.phase !== 'running' && task.phase !== 'paused')) return
+    if (!task || (task.phase !== 'running' && task.phase !== 'paused' && task.phase !== 'armed')) return
     clearTimers(sessionId)
     allPending(sessionId, 'cancelled')
-    task.phase = 'armed'
+    task.phase = 'off'
     task.finishedAt = Date.now()
     task.startedAt = null
     task.pausedAt = null
@@ -1029,6 +1029,10 @@ export function apply(ctx, config = {}) {
       if (Object.hasOwn(body, 'dockExpanded') && typeof body.dockExpanded === 'boolean') {
         prefs.dockExpanded = body.dockExpanded
       }
+      if (Object.hasOwn(body, 'dockBottom')) {
+        if (body.dockBottom === null) prefs.dockBottom = null
+        else if (Number.isFinite(body.dockBottom)) prefs.dockBottom = Math.round(body.dockBottom)
+      }
       if (Object.hasOwn(body, 'draft')) {
         if (body.draft === null) prefs.draft = null
         else if (isObject(body.draft) && JSON.stringify(body.draft).length <= 60_000) prefs.draft = body.draft
@@ -1141,6 +1145,28 @@ export function apply(ctx, config = {}) {
         if (agent && agent.status === 'running') agent.cancel({ kind: 'hook', reason: 'mission-control:manual-cancel' })
       } catch (error) {
         ctx.logger?.warn?.('dsh-mission-control: manual cancel failed: %o', error)
+      }
+      success(res, publicState(sessionId))
+    },
+
+    'POST task/toggle': async (req, res) => {
+      const body = await readJsonBody(req)
+      const sessionId = bodySession(body)
+      if (!sessionId || !getSession(sessionId)) return failure(res, 'session-not-found', '找不到这个会话', 404)
+      const entry = store.forSession(sessionId, false)
+      const task = entry?.task
+      if (!task?.config) return failure(res, 'no-task-config', '还没有可启用的任务节奏预设', 400)
+      if (body.enabled === true) {
+        if (task.phase === 'off') {
+          task.phase = 'armed'
+          task.finishedAt = null
+          task.finishReason = null
+          store.save()
+        }
+      } else if (body.enabled === false) {
+        if (['running', 'paused', 'armed'].includes(task.phase)) finishTask(sessionId, 'switch-off')
+      } else {
+        return failure(res, 'bad-request', 'enabled 必须是布尔值')
       }
       success(res, publicState(sessionId))
     },

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { TaskPanel } from './task-panel.jsx'
 import { api } from './api.js'
 import { applySnapshot, NEW_CONVERSATION_SESSION, useFocusedSession, useMissionState } from './store.js'
@@ -166,16 +166,27 @@ function MissionForSession({ sessionId, t }) {
   const [anchorRect, setAnchorRect] = useState(null)
   const [canceling, setCanceling] = useState(false)
   const [cancelError, setCancelError] = useState(null)
+  const [toggling, setToggling] = useState(false)
+  const [dragBottom, setDragBottom] = useState(null)
+  const dragRef = useRef(null)
+  const dragMoved = useRef(false)
+  const lastDragBottom = useRef(null)
   const close = useCallback(() => setOpen(false), [])
 
   const task = state?.task ?? null
   const phase = task?.phase ?? 'idle'
   const statusKey = task ? `mc.status.${phase}` : 'mc.status.idle'
   const chips = task ? taskChips(task, t, now) : []
-  const statusDot = phase === 'running' || phase === 'armed' || phase === 'paused' || phase === 'ended' ? `mc-${phase}` : ''
+  const statusDot = ['running', 'armed', 'paused', 'ended', 'off'].includes(phase) ? `mc-${phase}` : ''
   const toneClass = tone => tone === 'error' ? ' mc-chip-error' : tone === 'warn' ? ' mc-chip-warn' : tone === 'strong' ? ' mc-chip-strong' : ''
   const expanded = prefs?.dockExpanded === true
   const active = task?.phase === 'running' || task?.phase === 'paused'
+  const switchOn = phase === 'running' || phase === 'paused' || phase === 'armed'
+  const canToggle = Boolean(task?.config)
+
+  useEffect(() => {
+    if (dragBottom === null && typeof prefs?.dockBottom === 'number') setDragBottom(prefs.dockBottom)
+  }, [prefs?.dockBottom, dragBottom])
 
   const setExpanded = (next) => {
     if (!next) setOpen(false)
@@ -192,24 +203,69 @@ function MissionForSession({ sessionId, t }) {
     else setCancelError(result.message)
   }
 
+  const toggleTask = async () => {
+    if (toggling || !canToggle) return
+    setToggling(true)
+    const result = await api.toggleTask(sessionId, !switchOn)
+    setToggling(false)
+    if (result.ok) applySnapshot(sessionId, result.value)
+  }
+
+  const startDockDrag = (event) => {
+    if (event.button !== 0) return
+    const closest = selector => event.target && typeof event.target.closest === 'function' ? event.target.closest(selector) : null
+    if (closest('.mc-switch')) return
+    if (closest('button') && !closest('.mc-edge-open')) return
+    dragRef.current = { startY: event.clientY, startBottom: bottom }
+    dragMoved.current = false
+    try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* pointer capture unavailable */ }
+    event.preventDefault()
+  }
+
+  const moveDockDrag = (event) => {
+    const drag = dragRef.current
+    if (!drag) return
+    const delta = drag.startY - event.clientY
+    if (Math.abs(delta) > 2) dragMoved.current = true
+    if (!dragMoved.current) return
+    const next = Math.min(Math.max(8, drag.startBottom + delta), Math.max(8, window.innerHeight - 60))
+    lastDragBottom.current = next
+    setDragBottom(next)
+  }
+
+  const endDockDrag = (event) => {
+    if (!dragRef.current) return
+    dragRef.current = null
+    try { event.currentTarget.releasePointerCapture(event.pointerId) } catch { /* unavailable */ }
+    if (dragMoved.current && lastDragBottom.current !== null) void patchPrefs({ dockBottom: lastDragBottom.current })
+  }
+
   if (anchor === null) return null
 
   // A new-conversation hero has no transcript column yet, so its gutter is 0:
   // let the card use its full width there instead of clamping it to the gutter.
   const cardWidth = anchor.gutter > 0 ? Math.max(120, Math.min(236, anchor.gutter - 4)) : 236
-  const dockStyle = { left: anchor.left, bottom: anchor.bottom + 12 }
+  const bottom = dragBottom ?? anchor.bottom + 12
+  const dockStyle = { left: anchor.left, bottom }
   const summary = `${t('mc.title')} · ${t(statusKey)}`
   const tip = `${summary} — ${t('mc.expand')}${chips[0] ? ` · ${chips[0].text}` : ''}`
 
   return (
-    <div className="mc-root mc-corner" style={dockStyle}>
+    <div className="mc-root mc-corner" style={dockStyle}
+      onPointerDown={startDockDrag} onPointerMove={moveDockDrag} onPointerUp={endDockDrag} onPointerCancel={endDockDrag}>
       {!expanded && (
-        <button type="button" className="mc-edge-trigger" data-phase={phase}
-          aria-label={`${t('mc.expand')} ${summary}`} aria-expanded={false} title={tip}
-          onClick={() => setExpanded(true)}>
-          <span className="mc-edge-icon"><MissionIcon size={17} /></span>
-          <span className={`mc-status-dot mc-edge-dot ${statusDot}`} aria-hidden="true" />
-        </button>
+        <div className="mc-edge-collapsed" data-phase={phase}>
+          <button type="button" className="mc-edge-open"
+            aria-label={`${t('mc.expand')} ${summary}`} aria-expanded={false} title={tip}
+            onClick={() => { if (dragMoved.current) { dragMoved.current = false; return } setExpanded(true) }}>
+            <span className="mc-edge-icon"><MissionIcon size={17} /></span>
+            <span className={`mc-status-dot mc-edge-dot ${statusDot}`} aria-hidden="true" />
+          </button>
+          <button type="button" role="switch" aria-checked={switchOn} aria-label={t('mc.switch')} title={t('mc.switch')}
+            className={`mc-switch${switchOn ? ' mc-on' : ''}`} disabled={!canToggle || toggling} onClick={toggleTask}>
+            <span className="mc-switch-knob" />
+          </button>
+        </div>
       )}
       {expanded && (
         <section className="mc-edge-card" style={{ width: cardWidth }} aria-label={t('mc.title')}>
@@ -217,6 +273,10 @@ function MissionForSession({ sessionId, t }) {
             <span className="mc-brand-icon"><MissionIcon size={15} /></span>
             <span className="mc-edge-title">{t('mc.title')}</span>
             <span className={`mc-status-dot ${statusDot}`} aria-hidden="true" />
+            <button type="button" role="switch" aria-checked={switchOn} aria-label={t('mc.switch')} title={t('mc.switch')}
+              className={`mc-switch${switchOn ? ' mc-on' : ''}`} disabled={!canToggle || toggling} onClick={toggleTask}>
+              <span className="mc-switch-knob" />
+            </button>
             <button type="button" className="mc-edge-collapse" aria-label={t('mc.collapse')} title={t('mc.collapse')}
               onClick={() => setExpanded(false)}>
               <span>{t('mc.collapse')}</span>

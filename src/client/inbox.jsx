@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import { api } from './api.js'
-import { applySnapshot, NEW_CONVERSATION_SESSION, useFocusedSession, useMissionState } from './store.js'
+import { applySnapshot, useFocusedSession, useMissionState } from './store.js'
 import { patchPrefs, useMissionPrefs } from './prefs.js'
 import { BellIcon, CloseIcon } from './icons.jsx'
 
@@ -74,6 +74,7 @@ function InboxForSession({ sessionId, t }) {
 }
 
 export function InboxOverlay({ t }) {
-  const sessionId = useFocusedSession() ?? NEW_CONVERSATION_SESSION
+  const sessionId = useFocusedSession()
+  if (!sessionId) return null
   return <InboxForSession key={sessionId} sessionId={sessionId} t={t} />
 }

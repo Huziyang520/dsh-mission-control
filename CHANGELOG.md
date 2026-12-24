@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.5 — 2026-12-24
+
+- Completed tasks now switch the task rhythm **off** (`phase: 'off'`) while preserving the preset — the next message no longer silently starts a new timer.
+- Add a sliding task-rhythm switch to both the expanded dock header and the collapsed 32px handle; on/off via `POST task/toggle`. Turning off ends the round without cancelling the running agent (the separate 取消任务 button still does that).
+- The dock can now be dragged vertically along the conversation's left edge; position is persisted as `dockBottom`.
+- Inbox overlay is shown only while a Conversation is focused (not on other pages).
+
 ## 1.3.4 — 2026-12-24
 
 - Add the expanded dock's **取消任务** button while a task rhythm is running/paused: it ends the round and cancels the live Agent (`task/cancel`, hook reason `mission-control:manual-cancel`). The saved rhythm returns to armed and does not resume the aborted turn.
