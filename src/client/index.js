@@ -2,6 +2,7 @@
 import { createElement } from 'react'
 import { PermissionControl } from './permission-control.jsx'
 import { MissionDock } from './mission-dock.jsx'
+import { ComposerDock } from './plan-dock.jsx'
 import { InboxOverlay } from './inbox.jsx'
 import { NS, en, zh } from './locales.js'
 import { disposePolling } from './store.js'
@@ -11,6 +12,13 @@ export const inject = ['slots', 'locale', 'remote', 'remote.permissionPresets']
 
 export function apply(ctx) {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-mission-control: dictionaries')
+
+  // One-time cleanup of keys used by 1.0.0. Preferences now live in the Host
+  // state file inside the plugin package, so uninstalling removes them too.
+  try {
+    window.localStorage.removeItem('dsh-mission-control:draft:v1')
+    window.localStorage.removeItem('dsh-mission-control:inbox-expanded')
+  } catch { /* storage unavailable */ }
 
   ctx.effect(() => {
     const tag = document.createElement('style')
@@ -22,7 +30,7 @@ export function apply(ctx) {
   }, 'dsh-mission-control: styles')
 
   const PermissionSlot = props => createElement(PermissionControl, { ...props, ctx })
-  const DockSlot = props => createElement(MissionDock, props)
+  const DockSlot = props => createElement(ComposerDock, props)
   const InboxSlot = props => createElement(InboxOverlay, props)
 
   // Single-slot shadowing: a lower numeric priority renders instead of the
@@ -40,6 +48,13 @@ export function apply(ctx) {
     order: 5,
     locale: NS,
   }, DockSlot))
+
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay',
+    id: 'dsh-mission-control-corner',
+    order: 74,
+    locale: NS,
+  }, MissionDock))
 
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay',

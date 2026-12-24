@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   buildSchedule,
   expandTemplate,
@@ -32,6 +33,10 @@ import { createStateStore } from './state-store.js'
 
 export const name = 'dsh-mission-control'
 export const inject = ['webServer', 'sessions', 'agents', 'tools', 'systemPrompt']
+
+const moduleDir = path.dirname(fileURLToPath(import.meta.url))
+const packageRoot = path.basename(moduleDir) === 'lib' ? path.dirname(moduleDir) : path.dirname(path.dirname(moduleDir))
+export const DEFAULT_STATE_DIRECTORY = path.join(packageRoot, '.state')
 
 const ROUTE_PREFIX = '/api/dsh-mission-control/'
 const CUSTOM_MODES = new Set(['answer-only', 'plan-only'])
@@ -137,7 +142,22 @@ export function apply(ctx, config = {}) {
   const profileDir = process.env.DSH_PROFILE_DIR || path.join(os.homedir(), '.dsh', 'profiles', 'desktop')
   const stateDirectory = typeof config?.stateDirectory === 'string' && config.stateDirectory !== ''
     ? config.stateDirectory
-    : path.join(profileDir, 'mission-control')
+    : DEFAULT_STATE_DIRECTORY
+  if (!(typeof config?.stateDirectory === 'string' && config.stateDirectory !== '')) {
+    // The state now lives inside the plugin package, so removing the plugin
+    // removes it. Move the old profile-level store once and delete that
+    // directory (the migration is intentionally confined to our own folder).
+    const legacy = path.join(profileDir, 'mission-control')
+    const legacyFile = path.join(legacy, 'state.json')
+    const newFile = path.join(stateDirectory, 'state.json')
+    try {
+      if (!fs.existsSync(newFile) && fs.existsSync(legacyFile)) {
+        fs.mkdirSync(stateDirectory, { recursive: true })
+        fs.copyFileSync(legacyFile, newFile)
+      }
+      if (fs.existsSync(legacy)) fs.rmSync(legacy, { recursive: true, force: true })
+    } catch { /* migration is best-effort; a fresh store still works */ }
+  }
   const store = createStateStore(stateDirectory)
   store.load()
 
@@ -815,6 +835,38 @@ export function apply(ctx, config = {}) {
   const bodySession = (body) => typeof body?.sessionId === 'string' && body.sessionId !== '' ? body.sessionId : null
 
   const handlers = {
+    prefs: async (req, res) => {
+      const method = (req.method ?? 'GET').toUpperCase()
+      if (method === 'GET') return success(res, store.preferences())
+      if (method !== 'POST') return failure(res, 'method-not-allowed', 'method not allowed', 405)
+      const body = await readJsonBody(req)
+      if (body === null) return failure(res, 'bad-request', 'prefs body must be a JSON object')
+      const prefs = store.preferences()
+      if (Object.hasOwn(body, 'inboxExpanded') && typeof body.inboxExpanded === 'boolean') {
+        prefs.inboxExpanded = body.inboxExpanded
+      }
+      if (Object.hasOwn(body, 'draft')) {
+        if (body.draft === null) prefs.draft = null
+        else if (isObject(body.draft) && JSON.stringify(body.draft).length <= 60_000) prefs.draft = body.draft
+        else return failure(res, 'invalid-prefs', 'draft is too large or not an object')
+      }
+      if (Object.hasOwn(body, 'presets')) {
+        if (!Array.isArray(body.presets)) return failure(res, 'invalid-prefs', 'presets must be an array')
+        const clean = []
+        for (const item of body.presets.slice(0, 30)) {
+          if (!isObject(item) || !isObject(item.form)) continue
+          const id = typeof item.id === 'string' ? item.id.slice(0, 80) : ''
+          const name = typeof item.name === 'string' ? item.name.trim().slice(0, 60) : ''
+          if (id === '' || name === '') continue
+          const candidate = { id, name, form: item.form }
+          if (JSON.stringify(candidate).length <= 60_000) clean.push(candidate)
+        }
+        prefs.presets = clean
+      }
+      store.save()
+      success(res, prefs)
+    },
+
     'GET state': async (req, res) => {
       const url = new URL(req.url ?? '/', 'http://local')
       const sessionId = url.searchParams.get('sessionId')
@@ -988,13 +1040,14 @@ export function apply(ctx, config = {}) {
   }
 
   for (const [key, handler] of Object.entries(handlers)) {
-    const [method, name] = key.split(' ')
+    const hasMethod = key.includes(' ')
+    const [method, name] = hasMethod ? key.split(' ') : [null, key]
     ctx.effect(() => ctx.webServer.register({
       kind: 'exact',
       path: `${ROUTE_PREFIX}${name}`,
       handler: async (req, res) => {
         try {
-          if ((req.method ?? 'GET').toUpperCase() !== method) return failure(res, 'method-not-allowed', 'method not allowed', 405)
+          if (hasMethod && (req.method ?? 'GET').toUpperCase() !== method) return failure(res, 'method-not-allowed', 'method not allowed', 405)
           await handler(req, res)
         } catch (error) {
           ctx.logger?.warn?.('dsh-mission-control: route %s failed: %o', name, error)

@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { PlanPrompt } from './plan-prompt.jsx'
 import { TaskPanel } from './task-panel.jsx'
-import {
-  clearFocusedSession, setFocusedSession, useMissionState,
-} from './store.js'
+import { useFocusedSession, useMissionState } from './store.js'
 import { ChevronIcon, ClockIcon, MissionIcon } from './icons.jsx'
 
 function useNow(interval = 1000) {
@@ -67,23 +64,18 @@ function taskChips(task, t, now) {
     chips.push({ key: 'countdown', text: delta >= 0 ? t('mc.countdown.toEnd', { time: spanText(delta) }) : t('mc.countdown.overdue', { time: spanText(delta) }), tone: delta < 0 ? 'error' : 'strong' })
   }
   const next = task.nextEvents?.[0]
-  if (task.phase === 'running' && next && chips.length < 6) {
+  if (task.phase === 'running' && next && chips.length < 4) {
     chips.push({ key: 'next', text: t('mc.chip.next', { time: clockTime(next.at) }) })
   }
   return chips
 }
 
-export function MissionDock({ sessionId, t }) {
+function MissionForSession({ sessionId, t }) {
   const state = useMissionState(sessionId)
   const now = useNow(1000)
   const [open, setOpen] = useState(false)
   const [anchorRect, setAnchorRect] = useState(null)
   const close = useCallback(() => setOpen(false), [])
-
-  useEffect(() => {
-    setFocusedSession(sessionId)
-    return () => clearFocusedSession(sessionId)
-  }, [sessionId])
 
   const task = state?.task ?? null
   const phase = task?.phase ?? 'idle'
@@ -93,9 +85,8 @@ export function MissionDock({ sessionId, t }) {
   const toneClass = tone => tone === 'error' ? ' mc-chip-error' : tone === 'warn' ? ' mc-chip-warn' : tone === 'strong' ? ' mc-chip-strong' : ''
 
   return (
-    <div className="mc-root mc-dock mc-dock-pad">
-      {state && <PlanPrompt sessionId={sessionId} state={state} t={t} />}
-      <div className="mc-bar">
+    <div className="mc-root mc-corner">
+      <div className="mc-bar mc-corner-pill">
         <span className="mc-brand"><span className="mc-brand-icon"><MissionIcon size={15} /></span>{t('mc.title')}</span>
         <span className={`mc-status-dot ${statusDot}`} aria-hidden="true" />
         <span className="mc-status-text">{t(statusKey)}</span>
@@ -103,19 +94,26 @@ export function MissionDock({ sessionId, t }) {
           <span key={chip.key} className={`mc-chip${toneClass(chip.tone)}`}>{chip.text}</span>
         ))}
         {task?.phase === 'running' && task.limitHit && <span className="mc-chip mc-chip-error">{t('mc.chip.limitHit')}</span>}
-        <span className="mc-spacer" />
         <button type="button" className={`mc-trigger${open ? ' mc-open' : ''}`} aria-expanded={open}
+          aria-label={t('mc.configure')} title={t('mc.configure')}
           onClick={event => {
             const rect = event.currentTarget.getBoundingClientRect()
             setAnchorRect({ left: rect.left, top: rect.top, width: rect.width })
             setOpen(value => !value)
           }}>
           <ClockIcon size={14} />
-          {t('mc.configure')}
-          <ChevronIcon size={13} />
+          <span className="mc-trigger-label">{t('mc.configure')}</span>
+          <ChevronIcon size={12} />
         </button>
       </div>
       {open && <TaskPanel sessionId={sessionId} state={state} t={t} anchorRect={anchorRect} onClose={close} />}
     </div>
   )
+}
+
+/** Bottom-left corner entry in shell.overlay; follows the visible Session. */
+export function MissionDock({ t }) {
+  const sessionId = useFocusedSession()
+  if (!sessionId) return null
+  return <MissionForSession key={sessionId} sessionId={sessionId} t={t} />
 }

@@ -1,30 +1,28 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from './api.js'
 import { applySnapshot } from './store.js'
+import { patchPrefs, useMissionPrefs } from './prefs.js'
 import {
-  PRESETS, addReminder as addReminderToForm, defaultForm, formFromConfig, formToConfig, presetForm, toLocalInput,
+  PRESETS, addReminder as addReminderToForm, defaultForm, formFromConfig, formToConfig, presetForm, toLocalInput, toPresetForm,
 } from './task-form.js'
 import { CloseIcon, MissionIcon, PlusIcon, TrashIcon } from './icons.jsx'
 
-const DRAFT_KEY = 'dsh-mission-control:draft:v1'
-
-function loadDraft(state) {
-  try {
-    const raw = window.localStorage.getItem(DRAFT_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw)
-      if (parsed && parsed.limit && parsed.end && parsed.report && Array.isArray(parsed.reminders)) return parsed
-    }
-  } catch { /* localStorage may be unavailable */ }
+function initialForm(prefs, state) {
+  if (prefs?.draft) {
+    try { if (formToConfig(prefs.draft).ok) return prefs.draft } catch { /* fall through */ }
+  }
   if (state?.task?.config) {
     try { const fromConfig = formFromConfig(state.task.config); if (fromConfig) return fromConfig } catch { /* fall through */ }
   }
   return defaultForm()
 }
 
-function saveDraft(form) {
-  try { window.localStorage.setItem(DRAFT_KEY, JSON.stringify(form)) } catch { /* unavailable */ }
+function validCustomPreset(preset) {
+  if (!preset || typeof preset.id !== 'string' || typeof preset.name !== 'string' || !preset.name.trim()) return false
+  try {
+    return preset.form && typeof preset.form === 'object' && formToConfig(preset.form).ok
+  } catch { return false }
 }
 
 function TimeSpecFields({ part, onChange, t, name }) {
@@ -54,11 +52,29 @@ function TimeSpecFields({ part, onChange, t, name }) {
 }
 
 export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
-  const [form, setForm] = useState(() => loadDraft(state))
+  const prefs = useMissionPrefs()
+  const [form, setForm] = useState(() => defaultForm())
+  const [customPresets, setCustomPresets] = useState([])
+  const [hydrated, setHydrated] = useState(false)
+  const [showPresetSave, setShowPresetSave] = useState(false)
+  const [presetName, setPresetName] = useState('')
+  const [presetFeedback, setPresetFeedback] = useState(null)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState(null)
 
-  useEffect(() => { saveDraft(form) }, [form])
+  useEffect(() => {
+    if (hydrated || prefs === null) return
+    setForm(initialForm(prefs, state))
+    setCustomPresets((prefs.presets ?? []).filter(validCustomPreset))
+    setHydrated(true)
+  }, [prefs, hydrated, state])
+
+  useEffect(() => {
+    if (!hydrated) return undefined
+    const timer = setTimeout(() => { void patchPrefs({ draft: form }) }, 300)
+    return () => clearTimeout(timer)
+  }, [form, hydrated])
+
   useEffect(() => {
     const onKey = (event) => { if (event.key === 'Escape') onClose() }
     document.addEventListener('keydown', onKey)
@@ -93,6 +109,41 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
 
   const reset = () => { setForm(defaultForm()); setFeedback(null) }
 
+  const applyPreset = (id) => {
+    const builtin = PRESETS.find(preset => preset.id === id)
+    if (builtin) { setForm(presetForm(id)); setFeedback(null); return }
+    const custom = customPresets.find(preset => preset.id === id)
+    if (custom) { setForm({ ...structuredClone(custom.form), presetId: id }); setFeedback(null) }
+  }
+
+  const beginPresetSave = () => {
+    setPresetName(`我的预设 ${customPresets.length + 1}`)
+    setPresetFeedback(null)
+    setShowPresetSave(true)
+  }
+
+  const savePreset = () => {
+    const name = presetName.trim()
+    if (name === '') { setPresetFeedback({ kind: 'bad', text: t('panel.preset.nameRequired') }); return }
+    const frozen = toPresetForm(form)
+    if (!frozen.ok) { setPresetFeedback({ kind: 'bad', text: frozen.message }); return }
+    const preset = { id: `custom:${Date.now()}`, name: name.slice(0, 60), form: frozen.form }
+    const next = [...customPresets, preset]
+    setCustomPresets(next)
+    setForm(previous => ({ ...previous, presetId: preset.id }))
+    setShowPresetSave(false)
+    void patchPrefs({ presets: next }).then((result) => {
+      if (result.ok) setPresetFeedback({ kind: 'ok', text: t('panel.preset.saveOk') })
+    })
+  }
+
+  const deletePreset = (id) => {
+    const next = customPresets.filter(preset => preset.id !== id)
+    setCustomPresets(next)
+    setForm(previous => previous.presetId === id ? { ...previous, presetId: null } : previous)
+    void patchPrefs({ presets: next })
+  }
+
   const width = typeof window === 'undefined' ? 720 : Math.min(760, window.innerWidth - 24)
   const left = typeof window === 'undefined' ? 24 : Math.min(Math.max(12, anchorRect?.left ?? 24), window.innerWidth - width - 12)
   const bottom = typeof window === 'undefined' ? 100 : Math.max(12, window.innerHeight - (anchorRect?.top ?? window.innerHeight - 100) + 8)
@@ -113,9 +164,28 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
           <span className="mc-section-title">{t('panel.presets')}</span>
           {PRESETS.map(preset => (
             <button type="button" key={preset.id} className={`mc-preset${form.presetId === preset.id ? ' mc-selected' : ''}`}
-              onClick={() => { setForm(presetForm(preset.id)); setFeedback(null) }}>{t(preset.labelKey)}</button>
+              onClick={() => applyPreset(preset.id)}>{t(preset.labelKey)}</button>
           ))}
+          {customPresets.map(preset => (
+            <span className={`mc-preset-custom${form.presetId === preset.id ? ' mc-selected' : ''}`} key={preset.id}>
+              <button type="button" className="mc-preset-main" onClick={() => applyPreset(preset.id)}>{preset.name}</button>
+              <button type="button" className="mc-preset-delete" aria-label={`${t('panel.preset.delete')}：${preset.name}`}
+                onClick={() => deletePreset(preset.id)}><CloseIcon size={11} /></button>
+            </span>
+          ))}
+          <button type="button" className="mc-preset mc-preset-add" onClick={beginPresetSave}><PlusIcon size={11} />{t('panel.preset.add')}</button>
         </div>
+        {showPresetSave && (
+          <div className="mc-preset-save">
+            <input className="mc-input" value={presetName} aria-label={t('panel.preset.namePlaceholder')}
+              placeholder={t('panel.preset.namePlaceholder')}
+              onChange={event => { setPresetName(event.target.value); setPresetFeedback(null) }} />
+            <button type="button" className="mc-btn mc-btn-primary" onClick={savePreset}>{t('panel.preset.save')}</button>
+            <button type="button" className="mc-btn" onClick={() => setShowPresetSave(false)}>{t('panel.preset.cancel')}</button>
+            {presetFeedback && <span className={`mc-feedback ${presetFeedback.kind === 'ok' ? 'mc-ok' : 'mc-bad'}`}>{presetFeedback.text}</span>}
+          </div>
+        )}
+        {!showPresetSave && presetFeedback && <span className={`mc-feedback ${presetFeedback.kind === 'ok' ? 'mc-ok' : 'mc-bad'}`}>{presetFeedback.text}</span>}
 
         <section className="mc-section">
           <div className="mc-section-head">

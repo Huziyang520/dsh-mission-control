@@ -4,10 +4,17 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
-import { apply, ROUTE_PREFIX, TOOL_NAME } from '../src/host/index.js'
+import { apply, DEFAULT_STATE_DIRECTORY, ROUTE_PREFIX, TOOL_NAME } from '../src/host/index.js'
 
 const BASE_TOOLS = ['read', 'glob', 'grep', 'web_search', 'web_fetch', 'ask_user_question', 'skill', TOOL_NAME, 'pwsh', 'write', 'edit', 'apply_patch', 'subagent', 'run_code']
 const now = () => Date.now()
+const defaultFormForTest = () => ({
+  presetId: null,
+  limit: { enabled: true, mode: 'duration', minutes: '60', at: '' },
+  reminders: [],
+  end: { enabled: false, mode: 'duration', minutes: '60', at: '' },
+  report: { enabled: false, mode: 'once', firstMinutes: '45', everyMinutes: '30' },
+})
 
 class FakeSession {
   constructor(ctx, id, cwd) {
@@ -228,6 +235,20 @@ test('the first pre-step injects a before-you-act feasibility warning for an imp
   assert.ok(state.value.task.difficulty.estimateMinutes > 2)
   assert.equal(state.value.task.difficulty.likelyInfeasible, true)
   await env.call('POST', 'task/stop', { sessionId: 's1' })
+})
+
+test('task presets, draft and inbox preference persist in host state, and default state sits in the package', async () => {
+  const env = createEnv()
+  const initial = await env.call('GET', 'prefs')
+  assert.deepEqual(initial.value, { draft: null, presets: [], inboxExpanded: false })
+  const preset = { id: 'custom:1', name: '我的慢节奏', form: defaultFormForTest() }
+  const saved = await env.call('POST', 'prefs', { presets: [preset], draft: { ...preset.form }, inboxExpanded: true })
+  assert.equal(saved.ok, true)
+  assert.equal(saved.value.presets[0].name, '我的慢节奏')
+  assert.equal(saved.value.inboxExpanded, true)
+  const again = await env.call('GET', 'prefs')
+  assert.equal(again.value.presets[0].form.limit.minutes, '60')
+  assert.ok(DEFAULT_STATE_DIRECTORY.endsWith(path.join('dsh-mission-control', '.state')))
 })
 
 test('Plan-only button flow writes a Markdown file and then restores a writable preset', async () => {

@@ -31,6 +31,8 @@ async function request(method, path, body) {
 }
 
 export const api = {
+  getPrefs: () => request('GET', 'prefs'),
+  savePrefs: patch => request('POST', 'prefs', patch),
   state: sessionId => request('GET', `state?sessionId=${encodeURIComponent(sessionId)}`),
   mode: (sessionId, payload) => request('POST', 'mode', { sessionId, ...payload }),
   setTask: (sessionId, config) => request('POST', 'task', { sessionId, config }),

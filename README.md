@@ -2,11 +2,11 @@
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-为 DeepSeek Harness（DSH）增加两种更克制的会话权限，以及一套聚合在输入框下方的任务节奏控制：
+为 DeepSeek Harness（DSH）增加两种更克制的会话权限，以及一套聚合在左下角的任务节奏控制：
 
 - **仅回答** — 只根据此前进展回答，尽量不运行命令，不主动继续任务，回答精简。
 - **仅Plan** — 在仅可查看的基础上只读规划。回答后出现「是否生成详细可执行 Plan 到（路径）」按钮，用户确认后把详细 Plan 写成 Markdown；随后出现「是否按 Plan 执行？（也可以开新会话执行）」。
-- **任务节奏** — 任务限时、定时提醒、定时结束、定时汇报聚合管理；带基本预设并记住上次发送前的选择。
+- **任务节奏** — 任务限时、定时提醒、定时结束、定时汇报聚合管理；带基本预设和可新增的自定义预设，并记住上次发送前的选择。
 - **对话收件箱** — 右下角，可折叠/展开；定时汇报和 Agent 主动汇报都在这里，不打断任务。
 
 > 目标运行版本：DSH `0.3.0-rc.5`。本仓库的 `lib/` 已提交构建产物，克隆后即可作为本地插件目录使用，不需要先 `npm install` 才能被 DSH 加载。
@@ -21,7 +21,7 @@
 - 用插件管理器把本地目录 `dsh-mission-control` 作为 bundle 安装；
 - 或把仓库地址加入 profile 的插件来源（按你的 DSH 版本菜单操作）。
 
-安装后建议新开一个会话查看：输入框左侧的权限选择器应出现「仅回答」「仅Plan」，输入框下方应出现「任务指挥台」一行。
+安装后建议新开一个会话查看：输入框左侧的权限选择器应出现「仅回答」「仅Plan」，窗口左下角应出现「任务指挥台」胶囊。
 
 ## 使用
 
@@ -51,9 +51,9 @@
    - 点 **关闭**：隐藏提示，不执行。
 4. 以上按钮都是纯 UI 按键，不是 `ask_user_question`，不会让 Agent 挂起等待；点击后只是往当前会话追加一条普通用户消息。
 
-### 任务节奏（输入框下方）
+### 任务节奏（左下角）
 
-「任务指挥台」一行始终显示在输入框下方，并聚合当前会话的任务节奏。点「任务节奏」打开面板：
+「任务指挥台」胶囊固定在窗口左下角，不再占用输入框下方的统计行；它聚合当前会话的任务节奏。点「任务节奏」打开面板：
 
 | 能力 | 说明 |
 |---|---|
@@ -62,7 +62,7 @@
 | 任务定时结束 | 可按时长或截止时间。到点直接对运行中的 Agent 发起 `agent.cancel({kind:'hook'})`，清空待处理队列并中止当前 turn；不发消息、不改提示词。 |
 | 任务定时汇报 | `一次` 或 `每隔`：首次汇报时间、间隔。到点通过 `steer` 追加一条步骤内消息，要求 Agent 调用 `mission_control_report` 工具汇报当前进度、预计剩余任务总量和预计完成时间；工具写入收件箱，Agent 继续原任务。若模型没有调用工具，最后的 assistant 文字也会作为回退写入收件箱。 |
 
-**预设**：`专注 60 分钟`（限时 60 / 提前 15 提醒 / 到点结束 / 45 分钟汇报）、`短任务 25 分钟`、`仅汇报 30 分钟`、`清空`。面板所有选择保存在浏览器 `localStorage`（上次发送前的选择），可「重置」回默认预设，可「停用并清除」。**应用**后：若 Agent 正在运行，立即按当前时间起算；若处于空闲，显示「已就绪 · 发送消息后开始计时」，下一条普通用户消息触发 `turn/start` 时开始。
+**预设**：内置 `专注 60 分钟`（限时 60 / 提前 15 提醒 / 到点结束 / 45 分钟汇报）、`短任务 25 分钟`、`仅汇报 30 分钟`、`清空`；还可以点「新增预设」把当前设置按名称保存为「我的预设」，可重复使用或删除。绝对截止时间在保存为预设时会换算成相对分钟数。面板所有选择（草稿、自定义预设）保存在 Host 的插件状态中（上次发送前的选择），可「重置」回默认预设，可「停用并清除」。**应用**后：若 Agent 正在运行，立即按当前时间起算；若处于空闲，显示「已就绪 · 发送消息后开始计时」，下一条普通用户消息触发 `turn/start` 时开始。
 
 ### 对话收件箱
 
@@ -73,7 +73,7 @@
 
 ## 配置与数据
 
-Host 可选的 `config.stateDirectory` 可覆盖状态目录（默认 `$DSH_PROFILE_DIR/mission-control/`，当前桌面 profile 即 `~/.dsh/profiles/desktop/mission-control/state.json`）。该文件保存每个会话的 task 节奏、inbox、Plan 待确认状态。任务计时以本机墙钟为准；DSH 进程退出时不会在后台执行，重启后会对仍为 running 的任务按已保存的绝对截止时间重新安排未触发事件。已过期且 Agent 不在运行的事件会被标记为跳过。
+Host 可选的 `config.stateDirectory` 可覆盖状态目录。默认状态放在**插件包自身**的 `.state/state.json`（与 `package.json` 同级），所以通过 Plugins 删除插件时，状态文件、草稿、自定义预设、收件箱等都会随插件目录一起删除。1.0.0 的旧位置（`$DSH_PROFILE_DIR/mission-control/`）会在升级后首次加载时迁移到新位置并删除旧目录；旧的浏览器 `localStorage` 键也会在首次加载时清除。该文件保存每个会话的 task 节奏、inbox、Plan 待确认状态和全局偏好。任务计时以本机墙钟为准；DSH 进程退出时不会在后台执行，重启后会对仍为 running 的任务按已保存的绝对截止时间重新安排未触发事件。已过期且 Agent 不在运行的事件会被标记为跳过。
 
 状态目录只存插件自有数据，不写 `cordis.patch.yml`，不修改 preset，不调用 `git`。
 
@@ -104,7 +104,8 @@ src/host/plan-path.js      路径校验/去重/写入 Plan（纯函数 + fs）
 src/host/state-store.js    原子 JSON 状态存储
 src/client/index.js        Client 插件入口（slots 注册）
 src/client/permission-control.jsx  权限选择器（替换单槽）
-src/client/mission-dock.jsx        输入框下方任务条 + 面板入口
+src/client/mission-dock.jsx        左下角任务指挥台 + 面板入口
+src/client/plan-dock.jsx           composer dock 中的 Plan 确认条与当前会话桥接
 src/client/plan-prompt.jsx         Plan 两阶段按键
 src/client/task-panel.jsx          任务节奏聚合配置面板
 src/client/inbox.jsx               右下角收件箱
@@ -118,7 +119,7 @@ docs/preview.svg           功能示意图（原创）
 
 都是同名前缀 `/api/dsh-mission-control/` 的 exact route，沿用 `webServer` 的正常会话鉴权，没有额外匿名入口：
 
-`GET state?sessionId=…` / `POST mode` / `POST task` / `POST task/stop` / `POST inbox/read` / `POST inbox/clear` / `POST plan/request` / `POST plan/execute` / `POST plan/dismiss`。
+`GET state?sessionId=…` / `GET prefs` / `POST prefs` / `POST mode` / `POST task` / `POST task/stop` / `POST inbox/read` / `POST inbox/clear` / `POST plan/request` / `POST plan/execute` / `POST plan/dismiss`。
 
 ## 许可证
 

@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import { api } from './api.js'
 import { applySnapshot, useFocusedSession, useMissionState } from './store.js'
+import { patchPrefs, useMissionPrefs } from './prefs.js'
 import { BellIcon, CloseIcon } from './icons.jsx'
-
-const EXPANDED_KEY = 'dsh-mission-control:inbox-expanded'
 
 function receivedTime(ts) {
   try { return new Date(ts).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }
@@ -12,15 +11,11 @@ function receivedTime(ts) {
 
 function InboxForSession({ sessionId, t }) {
   const state = useMissionState(sessionId)
-  const [expanded, setExpanded] = useState(() => {
-    try { return window.localStorage.getItem(EXPANDED_KEY) === '1' } catch { return false }
-  })
+  const prefs = useMissionPrefs()
+  const expanded = Boolean(prefs?.inboxExpanded)
+  const setExpanded = (value) => { void patchPrefs({ inboxExpanded: value }) }
   const inbox = state?.inbox ?? []
   const unread = inbox.filter(message => !message.read).length
-
-  useEffect(() => {
-    try { window.localStorage.setItem(EXPANDED_KEY, expanded ? '1' : '0') } catch { /* unavailable */ }
-  }, [expanded])
 
   useEffect(() => {
     if (!expanded || unread === 0) return

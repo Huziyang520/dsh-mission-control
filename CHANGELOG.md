@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.0 — 2026-12-24
+
+- Moved the task command bar out of the composer statistic row to a quiet bottom-left corner pill; the Plan confirmation strip stays in the composer dock and takes its own line only when a Plan prompt is active.
+- Refined the UI toward the host DSH design system: native primary/hover/outline button tokens, menu surface material, elevation, radius, font sizes and hover colors.
+- Added **custom task-rhythm presets**: save the current settings under a name, reuse them, delete them, with absolute deadlines frozen as relative minutes.
+- Host-persisted UI preferences (draft, custom presets, inbox expanded) now live with the plugin state instead of localStorage. State lives inside the plugin package (`<plugin>/.state/state.json`) so removing the plugin removes its data; the old profile-level store is migrated once and deleted. Legacy localStorage keys are removed on first load.
+
 ## 1.0.0 — 2026-12-24
 
 First release.

@@ -1,8 +1,9 @@
-/** Tiny JSON store for the per-Session task rhythm, inbox and Plan hand-off. */
+/** Tiny JSON store for the per-Session task rhythm, inbox, Plan state and UI presets. */
 import fs from 'node:fs'
 import path from 'node:path'
 
-const EMPTY = () => ({ version: 1, sessions: {} })
+const defaultPreferences = () => ({ draft: null, presets: [], inboxExpanded: false })
+const EMPTY = () => ({ version: 1, sessions: {}, preferences: defaultPreferences() })
 
 export function createStateStore(directory) {
   const file = path.join(directory, 'state.json')
@@ -13,7 +14,11 @@ export function createStateStore(directory) {
     try {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
       if (parsed && typeof parsed === 'object' && parsed.sessions && typeof parsed.sessions === 'object') {
-        data = { version: 1, sessions: parsed.sessions }
+        data = {
+          version: 1,
+          sessions: parsed.sessions,
+          preferences: { ...defaultPreferences(), ...(parsed.preferences && typeof parsed.preferences === 'object' ? parsed.preferences : {}) },
+        }
       } else {
         data = EMPTY()
       }
@@ -51,9 +56,14 @@ export function createStateStore(directory) {
     return entry
   }
 
+  function preferences() {
+    if (!data.preferences) data.preferences = defaultPreferences()
+    return data.preferences
+  }
+
   function all() { return data }
 
   function close() { closed = true }
 
-  return { load, save, forSession, all, close, file, directory }
+  return { load, save, forSession, preferences, all, close, file, directory }
 }

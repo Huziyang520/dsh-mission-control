@@ -168,4 +168,25 @@ export function addReminder(form) {
   }
 }
 
+/** Freeze the current editable form as a reusable saved preset. Absolute
+ *  deadlines are converted to relative minutes so a preset stays valid later. */
+export function toPresetForm(form, now = Date.now()) {
+  const clone = structuredClone(form)
+  clone.presetId = null
+  for (const key of ['limit', 'end']) {
+    const part = clone[key]
+    if (!part.enabled) continue
+    if (part.mode === 'deadline') {
+      const at = localInputToMs(part.at)
+      if (!Number.isFinite(at) || at <= now) return { ok: false, message: '当前截止时间已过，无法保存为预设' }
+      part.mode = 'duration'
+      part.minutes = String(Math.max(1, Math.ceil((at - now) / 60_000)))
+      part.at = ''
+    }
+  }
+  const checked = formToConfig(clone)
+  if (!checked.ok) return checked
+  return { ok: true, form: clone }
+}
+
 export const __test__ = { newId }
