@@ -36,10 +36,15 @@ export const inject = ['webServer', 'sessions', 'agents', 'tools', 'systemPrompt
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url))
 const packageRoot = path.basename(moduleDir) === 'lib' ? path.dirname(moduleDir) : path.dirname(path.dirname(moduleDir))
-export const DEFAULT_STATE_DIRECTORY = path.join(packageRoot, '.state')
+const profileDirectory = () => process.env.DSH_PROFILE_DIR || path.join(os.homedir(), '.dsh', 'profiles', 'desktop')
+/** State lives in the user's DSH profile, not inside the (replaceable) package directory. */
+export const DEFAULT_STATE_DIRECTORY = path.join(profileDirectory(), 'mission-control')
+const PACKAGE_STATE_DIRECTORY = path.join(packageRoot, '.state')
 
 const ROUTE_PREFIX = '/api/dsh-mission-control/'
 const CUSTOM_MODES = new Set(['answer-only', 'plan-only'])
+/** Presets the built-in UI asks the user to acknowledge before enabling. */
+const CONFIRMED_PRESETS = new Set(['danger-full-access', 'auto'])
 const TOOL_NAME = 'mission_control_report'
 const MAX_BODY_BYTES = 128 * 1024
 const MAX_INBOX = 250
@@ -54,7 +59,7 @@ const PLAN_TOOLS = new Set([
 /** File-modifying tools still blocked while "优先回答" is active. Other tools stay usable. */
 const ANSWER_BLOCKED_TOOLS = new Set(['write', 'edit', 'apply_patch'])
 function isAnswerBlockedTool(name) {
-  return ANSWER_BLOCKED_TOOLS.has(name) || /(?:^|_)(?:write|edit|patch)(?:_|$)/i.test(name)
+  return ANSWER_BLOCKED_TOOLS.has(name)
 }
 const MODE_LABEL = { 'answer-only': '优先回答', 'plan-only': '优先Plan' }
 
@@ -66,8 +71,15 @@ const REPORT_STEER = [
 
 const REPORT_FALLBACK_TEXT = '模型未调用汇报工具，下面是它返回的进度文字：'
 
-function makeUserMessage(text) {
-  return { id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } }
+function makeUserMessage(text, origin = null) {
+  const source = origin === null ? { kind: 'user' } : { kind: 'user', origin }
+  return { id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source }
+}
+
+/** Plugin-authored user-role messages carry an origin marker so a restart
+ *  (which empties the in-memory id set) never mistakes them for user prompts. */
+function isPluginAuthored(data) {
+  return data?.source?.origin === 'mission-control'
 }
 
 function isObject(value) {
@@ -102,17 +114,19 @@ function modePrompt(mode) {
     return [
       '## Mission Control 会话权限：优先回答',
       '- 以先前的对话作为主要依据，快速根据往期任务和用户的问题生成回答；不要主动继续任务。',
-      '- 以回答为主：能不调用工具就不调用，不要主动执行命令；文件修改类工具已被禁用。',
+      '- 以回答为主：能不调用工具就不调用，不要主动执行命令；当前模式临时禁用了文件修改类工具（write / edit / apply_patch），其它工具照常可用。',
       '- 回答尽量精简，直接给结论；不要列出后续计划，也不要询问是否继续。',
+      '- 以上限制只在当前会话处于「优先回答」时生效；这不是持续限制，切回普通权限后工具自动恢复，不影响后续对话。',
     ].join('\n')
   }
   if (mode === 'plan-only') {
     return [
       '## Mission Control 会话权限：优先Plan',
-      '- 只读规划：禁止修改任何文件，禁止执行命令；修改类与执行类工具已被禁用。',
+      '- 只读规划：当前模式临时禁用了修改类与执行类工具（只保留只读查询、提问、skill 与 mission_control_report），禁止修改任何文件，禁止执行命令。',
       '- 先澄清关键不确定项；需要用户拍板/决策的地方直接列出（若 ask_user_question 可用，可用它提问）。',
       '- 输出较短的方案摘要：目标、关键步骤、风险与待定项。不要执行。',
       '- 回答结束后，界面会自动显示「是否生成详细可执行 Plan」按钮；不要自行写文件，也不要在回答里描述按钮操作。',
+      '- 以上限制只在当前会话处于「优先Plan」时生效；这不是持续限制，切回普通权限后工具自动恢复，不影响后续对话。',
     ].join('\n')
   }
   return ''
@@ -142,37 +156,37 @@ function reportEntry(args) {
  * @param {{stateDirectory?: string}} [config] - optional state directory override.
  */
 export function apply(ctx, config = {}) {
-  const profileDir = process.env.DSH_PROFILE_DIR || path.join(os.homedir(), '.dsh', 'profiles', 'desktop')
-  const stateDirectory = typeof config?.stateDirectory === 'string' && config.stateDirectory !== ''
+  const hasCustomStateDirectory = typeof config?.stateDirectory === 'string' && config.stateDirectory !== ''
+  const stateDirectory = hasCustomStateDirectory
     ? config.stateDirectory
     : DEFAULT_STATE_DIRECTORY
-  if (!(typeof config?.stateDirectory === 'string' && config.stateDirectory !== '')) {
-    // The state now lives inside the plugin package, so removing the plugin
-    // removes it. Move the old profile-level store once and delete that
-    // directory (the migration is intentionally confined to our own folder).
-    const legacy = path.join(profileDir, 'mission-control')
-    const legacyFile = path.join(legacy, 'state.json')
+  if (!hasCustomStateDirectory) {
+    // 1.3.x stored state inside the replaceable package directory. Copy it to
+    // the profile once; never delete unrelated files from the old location.
+    const oldFile = path.join(PACKAGE_STATE_DIRECTORY, 'state.json')
     const newFile = path.join(stateDirectory, 'state.json')
     try {
-      if (!fs.existsSync(newFile) && fs.existsSync(legacyFile)) {
+      if (!fs.existsSync(newFile) && fs.existsSync(oldFile)) {
         fs.mkdirSync(stateDirectory, { recursive: true })
-        fs.copyFileSync(legacyFile, newFile)
+        fs.copyFileSync(oldFile, newFile)
       }
-      if (fs.existsSync(legacy)) fs.rmSync(legacy, { recursive: true, force: true })
     } catch { /* migration is best-effort; a fresh store still works */ }
   }
-  const store = createStateStore(stateDirectory)
+  const store = createStateStore(stateDirectory, {
+    onError: (error) => ctx.logger?.warn?.('dsh-mission-control: state persistence failed: %o', error),
+  })
   store.load()
 
   /** Per-Session timer handles and transient runtime flags. Never serialized. */
   const runtimes = new Map()
   const agentRuntime = new Map()
+  const modeCache = new Map()
   let disposed = false
 
   const runtimeOf = (sessionId) => {
     let runtime = runtimes.get(sessionId)
     if (runtime === undefined) {
-      runtime = { timers: new Map() }
+      runtime = { timers: new Map(), questions: 0 }
       runtimes.set(sessionId, runtime)
     }
     return runtime
@@ -184,20 +198,26 @@ export function apply(ctx, config = {}) {
    *  They must never count as the user's message that starts a task rhythm. */
   const pluginMessageIds = new Set()
   const pluginMessage = (text) => {
-    const message = makeUserMessage(text)
+    const message = makeUserMessage(text, 'mission-control')
     pluginMessageIds.add(message.id)
     if (pluginMessageIds.size > 500) pluginMessageIds.delete(pluginMessageIds.values().next().value)
     return message
   }
+  const isHumanMessage = (message) => message?.source?.kind === 'user'
+    && !isPluginAuthored(message) && !pluginMessageIds.has(message?.id)
 
   function readMode(session) {
     if (!session) return 'standard'
+    if (session.id !== undefined && modeCache.has(session.id)) return modeCache.get(session.id)
     const events = session.snapshotEvents()
     for (let index = events.length - 1; index >= 0; index -= 1) {
       const event = events[index]
       if (event.type !== 'permission/preset') continue
-      return CUSTOM_MODES.has(event.data?.preset) ? event.data.preset : 'standard'
+      const mode = CUSTOM_MODES.has(event.data?.preset) ? event.data.preset : 'standard'
+      if (session.id !== undefined) modeCache.set(session.id, mode)
+      return mode
     }
+    if (session.id !== undefined) modeCache.set(session.id, 'standard')
     return 'standard'
   }
 
@@ -309,6 +329,17 @@ export function apply(ctx, config = {}) {
       if (type === 'turn/start') return true
     }
     return true
+  }
+
+  /** Last recorded permission/preset value, used to avoid duplicate markers. */
+  function lastPermissionPreset(session) {
+    const events = session?.snapshotEvents?.()
+    if (!Array.isArray(events)) return null
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index]
+      if (event.type === 'permission/preset') return typeof event.data?.preset === 'string' ? event.data.preset : null
+    }
+    return null
   }
 
   function sendSteer(sessionId, text) {
@@ -429,6 +460,8 @@ export function apply(ctx, config = {}) {
     task.deadlineAt = schedule.limitAt
     task.endAt = schedule.endAt
     task.finishedAt = null
+    task.endedAt = null
+    task.error = null
     task.events = schedule.events.map(event => ({ ...event, status: 'pending' }))
     task.feasibilityChecked = false
     task.limitHit = false
@@ -445,16 +478,12 @@ export function apply(ctx, config = {}) {
     if (!task || (task.phase !== 'running' && task.phase !== 'paused' && task.phase !== 'armed')) return
     clearTimers(sessionId)
     allPending(sessionId, 'cancelled')
-    task.phase = 'off'
+    // Manual cancel returns to ready; timed end is shown as ended; natural
+    // completion and switch-off turn the rhythm off.
+    task.phase = reason === 'manual-cancel' ? 'armed' : reason === 'timed-end' ? 'ended' : 'off'
     task.finishedAt = Date.now()
-    task.startedAt = null
-    task.pausedAt = null
-    task.deadlineAt = null
-    task.endAt = null
-    task.difficulty = null
-    task.feasibilityChecked = false
-    task.limitHit = false
-    task.pendingReportAt = null
+    resetTaskFields(task)
+    if (reason === 'timed-end') task.endedAt = task.finishedAt
     task.finishReason = reason
     store.save()
   }
@@ -466,6 +495,7 @@ export function apply(ctx, config = {}) {
     task.phase = 'paused'
     task.pausedAt = Date.now()
     task.pauseReason = reason
+    task.pendingReportAt = null
     clearTimers(sessionId)
     store.save()
   }
@@ -474,6 +504,7 @@ export function apply(ctx, config = {}) {
     const entry = store.forSession(sessionId, false)
     const task = entry?.task
     if (!task || task.phase !== 'paused') return
+    if (task.pauseReason === 'question' && runtimeOf(sessionId).questions > 0) return
     const now = Date.now()
     const delta = Math.max(0, now - (task.pausedAt ?? now))
     task.startedAt = (task.startedAt ?? now) + delta
@@ -497,7 +528,7 @@ export function apply(ctx, config = {}) {
     const events = session.snapshotEvents()
     for (let index = events.length - 1; index >= 0; index -= 1) {
       const event = events[index]
-      if (event.type === 'user/message' && event.data?.source?.kind === 'user' && !pluginMessageIds.has(event.data?.id)) {
+      if (event.type === 'user/message' && isHumanMessage(event.data)) {
         const text = textOfMessage(event.data)
         if (text !== '') return text
       }
@@ -505,30 +536,79 @@ export function apply(ctx, config = {}) {
     return ''
   }
 
+  function resetTaskFields(task) {
+    task.startedAt = null
+    task.deadlineAt = null
+    task.endAt = null
+    task.endedAt = null
+    task.error = null
+    task.difficulty = null
+    task.feasibilityChecked = false
+    task.limitHit = false
+    task.pendingReportAt = null
+    task.pendingReportSince = null
+    task.pausedAt = null
+    task.pauseReason = null
+    for (const event of task.events ?? []) {
+      if (event.status === 'pending') event.status = 'cancelled'
+    }
+  }
+
   function restoreArmedTimersOnLoad() {
     const all = store.all()
     let changed = false
+    const now = Date.now()
     for (const [sessionId, entry] of Object.entries(all.sessions ?? {})) {
+      if (entry?.pendingPlan) {
+        // A generation interrupted by a process restart cannot be verified.
+        entry.pendingPlan = null
+        changed = true
+      }
+      if (Array.isArray(entry?.plans)) {
+        for (const plan of entry.plans) {
+          if (plan?.stage !== 'generating') continue
+          plan.stage = 'error'
+          plan.error = 'Plan 生成被中断（会话重启），未写入文件。请重试。'
+          plan.updatedAt = Date.now()
+          changed = true
+        }
+      }
       const task = entry?.task
       if (!task) continue
-      if (task.phase === 'running' || task.phase === 'ended') {
-        // Timers from a previous process do not resume. A new message starts a
-        // fresh round; a stale run must never fire old reminders after upgrade.
-        task.phase = task.config ? 'armed' : 'stopped'
-        task.startedAt = null
-        task.deadlineAt = null
-        task.endAt = null
-        task.difficulty = null
-        task.feasibilityChecked = false
-        task.limitHit = false
-        task.pendingReportAt = null
-        for (const event of task.events ?? []) {
-          if (event.status === 'pending') event.status = 'cancelled'
+      if (task.phase === 'ended') {
+        // A timed-end round stays ended; the user can flip the switch on to
+        // arm it again. Do not silently revive it as armed on restart.
+        continue
+      }
+      if (task.phase !== 'running') {
+        if (task.pendingReportAt) { task.pendingReportAt = null; changed = true }
+        continue
+      }
+      // During plugin startup the Session may not be loaded yet. Do not drop a
+      // running task's absolute schedule: skip only overdue events (Agent not
+      // running) and keep future ones armed by their stored absolute times.
+      const session = sessionId === NEW_CONVERSATION_SESSION ? null : getSession(sessionId)
+      const agent = sessionId === NEW_CONVERSATION_SESSION ? null : getAgent(sessionId)
+      const open = Boolean(session && agent && agent.status === 'running' && hasOpenTurn(session))
+      if (task.pendingReportAt) { task.pendingReportAt = null; changed = true }
+      for (const event of task.events ?? []) {
+        if (event.status !== 'pending') continue
+        if (event.at <= now && !open) {
+          event.status = 'skipped'
+          changed = true
         }
-        changed = true
       }
     }
     if (changed) store.save()
+    // Re-arm timers for tasks that were still running: future events keep their
+    // saved absolute times; overdue events only fire for a live open turn.
+    for (const [sessionId, entry] of Object.entries(all.sessions ?? {})) {
+      const task = entry?.task
+      if (!task || task.phase !== 'running') continue
+      for (const event of task.events ?? []) {
+        if (event.status === 'pending') scheduleEvent(sessionId, event)
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -556,26 +636,50 @@ export function apply(ctx, config = {}) {
     }
   }
 
+  let scopeWrites = 0
+  let scopeRefreshScheduled = false
+
   function refreshAgentScope(agent) {
     if (!agent) return
     const agentState = agentRuntime.get(agent)
     if (!agentState) return
-    detachRestriction(agentState)
-    const mode = readMode(agent.session)
-    agentState.mode = mode
-    if (mode === 'standard') return
+    // restrict()/dispose() themselves emit tools/change; count these scoped
+    // writes so the listener below never reacts to our own mask rebuild and
+    // loops forever.
+    scopeWrites += 1
     try {
-      const names = ctx.tools.getAll(agent).map(tool => tool.name).filter(toolName => !blocksTool(mode, toolName))
-      if (names.length > 0) {
-        agentState.disposeRestrict = agent.ctx.tools.restrict({ allow: names })
-      } else {
-        // No inherited safe tool exists (e.g. a PTC-only root); the guard below
-        // still denies every call without throwing an empty-allow restriction.
-        ctx.logger?.warn?.('dsh-mission-control: no safe tools to allow for %s in %s mode', agent.id, mode)
+      detachRestriction(agentState)
+      const mode = readMode(agent.session)
+      agentState.mode = mode
+      if (mode !== 'standard') {
+        // Recompute from the current inherited tool set. Agent preset switches
+        // (recompose -> tools/change) and late MCP/plugin registrations can add
+        // tools that were not present when the restriction was first built.
+        const denied = ctx.tools.getAll(agent).map(tool => tool.name)
+          .filter(toolName => blocksTool(mode, toolName) && toolName !== 'run_code')
+        if (denied.length > 0) {
+          agentState.disposeRestrict = agent.ctx.tools.restrict({ deny: denied })
+        }
       }
     } catch (error) {
       ctx.logger?.warn?.('dsh-mission-control: restrict failed for %s: %o', agent.id, error)
+    } finally {
+      scopeWrites -= 1
     }
+  }
+
+  function refreshAllAgentScopes() {
+    if (disposed) return
+    for (const agent of agentRuntime.keys()) refreshAgentScope(agent)
+  }
+
+  function scheduleScopeRefresh() {
+    if (disposed || scopeWrites > 0 || scopeRefreshScheduled) return
+    scopeRefreshScheduled = true
+    queueMicrotask(() => {
+      scopeRefreshScheduled = false
+      refreshAllAgentScopes()
+    })
   }
 
   function attachAgent(agent) {
@@ -645,8 +749,15 @@ export function apply(ctx, config = {}) {
 
   /** The generation answer has arrived. Write it under plans/ and leave the
    *  "execute this Plan?" prompt under *this new reply's* turnTail. */
-  function finishPlanGeneration(session, turn, pending) {
+  function finishPlanGeneration(session, turn, pending, reason) {
     const entry = store.forSession(session.id)
+    const dropGenerating = () => { entry.plans = planList(entry).filter(plan => plan.stage !== 'generating') }
+    if (reason?.kind !== 'completed') {
+      dropGenerating()
+      putPlan(entry, { turn, stage: 'error', targetInput: pending.targetInput, error: 'Plan 生成被中断，未写入文件。请重试。', updatedAt: Date.now() })
+      store.save()
+      return
+    }
     let raw = typeof pending.lastText === 'string' ? pending.lastText : ''
     if (raw === '') {
       const events = session.snapshotEvents()
@@ -659,6 +770,7 @@ export function apply(ctx, config = {}) {
       }
     }
     const markdown = extractPlanMarkdown(raw)
+    dropGenerating()
     if (markdown === '') {
       putPlan(entry, {
         turn, stage: 'error', targetInput: pending.targetInput, error: '模型没有返回可保存的 Plan 内容，请重试。', updatedAt: Date.now(),
@@ -708,7 +820,8 @@ export function apply(ctx, config = {}) {
       permission.set(session, preset)
       // Make sure the last permission/preset marker describes the real selection
       // even when the built-in service considered the knob bundle unchanged.
-      session.append('permission/preset', { preset })
+      if (lastPermissionPreset(session) !== preset) session.append('permission/preset', { preset })
+      modeCache.set(sessionId, CUSTOM_MODES.has(preset) ? preset : 'standard')
       return { ok: true }
     } catch (error) {
       return { ok: false, message: error?.message ?? String(error) }
@@ -721,13 +834,21 @@ export function apply(ctx, config = {}) {
     const entry = store.forSession(sessionId)
     const previousMode = readMode(session)
     const permission = ctx.get('permissionPresets')
-    if (mode === 'plan-only' && previousMode === 'standard' && entry.prePlanPreset == null && permission) {
+    if (mode === 'plan-only' && previousMode !== 'plan-only' && entry.prePlanPreset == null && permission) {
       try { entry.prePlanPreset = permission.current(session) } catch { entry.prePlanPreset = null }
     }
     if (permission && mode === 'plan-only') {
       try { permission.set(session, 'read-only') } catch { /* fall through to guard; hard restrictions still apply */ }
     }
-    session.append('permission/preset', { preset: mode })
+    // Leaving Plan-only for Answer-only must undo the read-only preset that
+    // Plan-only applied; Answer-only itself promises not to change the preset.
+    if (permission && mode === 'answer-only' && previousMode === 'plan-only') {
+      const target = pickRestorePreset(session, entry) ?? 'workspace-write'
+      try { permission.set(session, target) } catch { /* keep built-in as is; guard still applies */ }
+      entry.prePlanPreset = null
+    }
+    if (lastPermissionPreset(session) !== mode) session.append('permission/preset', { preset: mode })
+    modeCache.set(sessionId, mode)
     if (mode === 'plan-only' && previousMode !== 'plan-only') {
       entry.plans = []
       entry.pendingPlan = null
@@ -750,17 +871,34 @@ export function apply(ctx, config = {}) {
   ctx.on('agent/disposed', ({ agent }) => {
     detachAgent(agent)
   })
+  // tools.restrict() itself emits tools/change; refreshingScopes prevents the
+  // listener from reacting to our own mask rebuild. Other emissions (preset
+  // recomposition, MCP/plugin tool registration) refresh every live Agent.
+  ctx.on('tools/change', () => {
+    if (scopeWrites > 0) return
+    scheduleScopeRefresh()
+  }, { global: true })
   for (const agent of ctx.agents.list()) attachAgent(agent)
 
   // While a blocking user question is open the clock is paused; answering,
   // timing out, or dismissing resumes from the exact remaining time.
   ctx.on('user-questions/request', async (request, next) => {
     const sessionId = request?.agent?.id
-    if (sessionId) pauseTask(sessionId, 'question')
+    if (sessionId) {
+      runtimeOf(sessionId).questions += 1
+      pauseTask(sessionId, 'question')
+    }
     try {
       return await next()
     } finally {
-      if (sessionId) resumeTask(sessionId, 'question')
+      if (sessionId) {
+        const runtime = runtimeOf(sessionId)
+        runtime.questions = Math.max(0, runtime.questions - 1)
+        if (runtime.questions === 0) {
+          const task = store.forSession(sessionId, false)?.task
+          if (task?.phase === 'paused' && task.pauseReason === 'question') resumeTask(sessionId, 'question')
+        }
+      }
     }
   })
 
@@ -777,7 +915,7 @@ export function apply(ctx, config = {}) {
       if (Array.isArray(messages)) {
         for (let index = messages.length - 1; index >= 0; index -= 1) {
           const message = messages[index]
-          if (message?.role === 'user' && message?.source?.kind === 'user' && !pluginMessageIds.has(message.id)) {
+          if (isHumanMessage(message)) {
             const text = textOfMessage(message)
             if (text !== '') { prompt = text; break }
           }
@@ -787,10 +925,8 @@ export function apply(ctx, config = {}) {
       const difficulty = heuristicDifficulty(prompt, limitMinutes)
       task.difficulty = difficulty
       store.save()
-      if (difficulty?.likelyInfeasible) {
-        const notice = feasibilityNotice(difficulty, limitMinutes ?? 0)
-        if (notice !== '') return { ...decision, messages: [...decision.messages, pluginMessage(notice)] }
-      }
+      // The feasibility warning is rendered through the rhythm system prompt,
+      // so it never masquerades as a user-authored chat message.
     } catch (error) {
       ctx.logger?.warn?.('dsh-mission-control: pre-step difficulty check failed: %o', error)
     }
@@ -801,15 +937,23 @@ export function apply(ctx, config = {}) {
 
   ctx.on('session/event', (session, event) => {
     try {
+      if (event.type === 'permission/preset') {
+        const mode = CUSTOM_MODES.has(event.data?.preset) ? event.data.preset : 'standard'
+        if (session.id !== undefined) modeCache.set(session.id, mode)
+      }
       if (event.type === 'turn/start') {
         const entry = store.forSession(session.id, false)
         if (entry?.task?.phase === 'paused' && entry.task.pauseReason !== 'question') {
           resumeTask(session.id, 'turn-start')
         }
+        if (entry?.pendingPlan && entry.pendingPlan.expectedTurn == null) {
+          entry.pendingPlan.expectedTurn = event.data?.turn
+          store.save()
+        }
       } else if (event.type === 'user/message') {
         let entry = store.forSession(session.id, false)
         const data = event.data
-        if (data?.source?.kind === 'user' && !pluginMessageIds.has(data.id)) {
+        if (isHumanMessage(data)) {
           // A rhythm armed on a brand-new conversation follows its first turn
           // into the real Session once the composer gives that Session an id.
           const draft = store.forSession(NEW_CONVERSATION_SESSION, false)
@@ -823,13 +967,21 @@ export function apply(ctx, config = {}) {
           }
           if (entry?.task?.phase === 'armed') startTask(session.id, event.time ?? Date.now())
           else if (entry?.task?.phase === 'paused') resumeTask(session.id, 'next-message')
+          const runningTask = entry?.task
+          if (runningTask?.phase === 'running' && !runningTask.difficulty) {
+            const limitMinutes = runningTask.deadlineAt === null ? null : Math.max(0, (runningTask.deadlineAt - (event.time ?? Date.now())) / 60_000)
+            runningTask.difficulty = heuristicDifficulty(textOfMessage(data), limitMinutes)
+            store.save()
+          }
         }
       } else if (event.type === 'turn/end') {
         const entry = store.forSession(session.id)
         if (entry.pendingPlan) {
           const pending = entry.pendingPlan
-          entry.pendingPlan = null
-          finishPlanGeneration(session, event.data.turn, pending)
+          if (pending.expectedTurn == null || pending.expectedTurn === event.data?.turn) {
+            entry.pendingPlan = null
+            finishPlanGeneration(session, event.data?.turn, pending, event.data?.reason)
+          }
         } else if (readMode(session) === 'plan-only') {
           promptPlan(session, event.data.turn)
         }
@@ -842,7 +994,7 @@ export function apply(ctx, config = {}) {
         }
       } else if (event.type === 'assistant/message') {
         const entry = store.forSession(session.id, false)
-        if (entry?.pendingPlan) {
+        if (entry?.pendingPlan && (entry.pendingPlan.expectedTurn == null || entry.pendingPlan.expectedTurn === event.data?.turn)) {
           const pendingText = textOfMessage(event.data?.message)
           if (pendingText !== '') { entry.pendingPlan.lastText = pendingText; store.save() }
         }
@@ -857,10 +1009,11 @@ export function apply(ctx, config = {}) {
               ts: Date.now(), read: false, meta: { fallback: true },
             })
           }
-          if (!callsTool) {
-            task.pendingReportAt = null
-            store.save()
-          }
+          // Either the model called the report tool (inbox written by execute)
+          // or it ignored the request and kept working. In both cases this
+          // pending slot is settled; later unrelated text is never captured.
+          task.pendingReportAt = null
+          store.save()
         }
       } else if (event.type === 'tool/call' && event.data?.name === TOOL_NAME) {
         const entry = store.forSession(session.id, false)
@@ -880,7 +1033,12 @@ export function apply(ctx, config = {}) {
             // the real selection so the custom mode is left cleanly.
             queueMicrotask(() => {
               try {
-                session.append('permission/preset', { preset: arg })
+                const entry = store.forSession(session.id)
+                entry.plans = []
+                entry.pendingPlan = null
+                entry.prePlanPreset = null
+                store.save()
+                if (lastPermissionPreset(session) !== arg) session.append('permission/preset', { preset: arg })
                 refreshAgentScope(getAgent(session.id))
               } catch { /* ignore */ }
             })
@@ -933,6 +1091,10 @@ export function apply(ctx, config = {}) {
       }
       if (task.difficulty) {
         lines.push(`- 提示词初判：预计约 ${Math.round(task.difficulty.estimateMinutes)} 分钟（${task.difficulty.level}）。最终以你对任务的理解为准。`)
+      }
+      if (task.difficulty?.likelyInfeasible && task.deadlineAt !== null) {
+        const notice = feasibilityNotice(task.difficulty, Math.max(0, (task.deadlineAt - now) / 60_000))
+        if (notice !== '') lines.push('', notice)
       }
       if (task.config?.report) {
         lines.push('- 收到 Mission Control 的定时汇报请求时，请调用 mission_control_report 工具写入收件箱，然后立即继续任务，不要等待用户回复。')
@@ -1041,6 +1203,23 @@ export function apply(ctx, config = {}) {
         else if (isObject(body.draft) && JSON.stringify(body.draft).length <= 60_000) prefs.draft = body.draft
         else return failure(res, 'invalid-prefs', 'draft is too large or not an object')
       }
+      if (Object.hasOwn(body, 'drafts')) {
+        if (body.drafts === null) {
+          prefs.drafts = {}
+        } else if (!isObject(body.drafts)) {
+          return failure(res, 'invalid-prefs', 'drafts must be an object')
+        } else {
+          // Merge per-session entries so saving one session's draft never
+          // wipes another session's draft. `null` removes that entry.
+          const merged = isObject(prefs.drafts) ? prefs.drafts : {}
+          for (const [sid, draft] of Object.entries(body.drafts).slice(0, 100)) {
+            if (typeof sid !== 'string' || sid === '') continue
+            if (draft === null) { delete merged[sid]; continue }
+            if (isObject(draft) && JSON.stringify(draft).length <= 60_000) merged[sid] = draft
+          }
+          prefs.drafts = merged
+        }
+      }
       if (Object.hasOwn(body, 'presets')) {
         if (!Array.isArray(body.presets)) return failure(res, 'invalid-prefs', 'presets must be an array')
         const clean = []
@@ -1078,6 +1257,9 @@ export function apply(ctx, config = {}) {
         return success(res, publicState(sessionId))
       }
       if (typeof body.preset === 'string' && body.preset !== '') {
+        if (CONFIRMED_PRESETS.has(body.preset) && body.confirmed !== true) {
+          return failure(res, 'confirmation-required', '启用完全权限或自动审查前需要确认风险')
+        }
         const result = switchToPreset(sessionId, body.preset)
         if (!result.ok) return failure(res, 'mode-switch-failed', result.message)
         const entry = store.forSession(sessionId)
@@ -1118,6 +1300,10 @@ export function apply(ctx, config = {}) {
         limitHit: false,
         pendingReportAt: null,
       }
+      // Applying while the Agent is already running starts timing immediately;
+      // an idle Agent still waits for the next genuine user message.
+      const liveAgent = sessionId === NEW_CONVERSATION_SESSION ? null : getAgent(sessionId)
+      if (liveAgent && liveAgent.status === 'running') startTask(sessionId, now)
       store.save()
       success(res, publicState(sessionId))
     },
@@ -1155,15 +1341,18 @@ export function apply(ctx, config = {}) {
     'POST task/toggle': async (req, res) => {
       const body = await readJsonBody(req)
       const sessionId = bodySession(body)
-      if (!sessionId || !getSession(sessionId)) return failure(res, 'session-not-found', '找不到这个会话', 404)
+      if (!sessionId || (sessionId !== NEW_CONVERSATION_SESSION && !getSession(sessionId))) return failure(res, 'session-not-found', '找不到这个会话', 404)
       const entry = store.forSession(sessionId, false)
       const task = entry?.task
       if (!task?.config) return failure(res, 'no-task-config', '还没有可启用的任务节奏预设', 400)
       if (body.enabled === true) {
-        if (task.phase === 'off') {
+        if (task.phase === 'off' || task.phase === 'ended' || task.phase === 'stopped') {
           task.phase = 'armed'
           task.finishedAt = null
           task.finishReason = null
+          task.error = null
+          const liveAgent = sessionId === NEW_CONVERSATION_SESSION ? null : getAgent(sessionId)
+          if (liveAgent && liveAgent.status === 'running') startTask(sessionId)
           store.save()
         }
       } else if (body.enabled === false) {
@@ -1213,10 +1402,18 @@ export function apply(ctx, config = {}) {
       if (!['prompt', 'error'].includes(promptRecord.stage)) return failure(res, 'plan-not-prompt', '这条 Plan 提示已处理')
       const target = resolvePlanTarget(cwdOf(session), body.path)
       if (!target.ok) return failure(res, 'invalid-path', target.message)
-      // Choosing yes consumes this prompt immediately; it disappears from the
-      // old answer. The new detailed-Plan answer will get its own tail prompt.
-      entry.plans = planList(entry).filter(plan => plan.turn !== turn)
-      entry.pendingPlan = { target: target.target, targetInput: target.target.input, baselineSeq: session.seq, createdAt: Date.now() }
+      // Keep the old answer's row as "generating" so the user sees progress; it
+      // is removed when the new answer's own ready/error row is written.
+      putPlan(entry, {
+        turn: promptRecord.turn,
+        stage: 'generating',
+        targetInput: target.target.input,
+        createdAt: promptRecord.createdAt,
+        updatedAt: Date.now(),
+      })
+      // The generation turn number is captured on the next `turn/start`, so
+      // arbitrary turn numbering (forks, skipped numbers) cannot mis-match.
+      entry.pendingPlan = { target: target.target, targetInput: target.target.input, baselineSeq: session.seq, expectedTurn: null, createdAt: Date.now() }
       store.save()
       try {
         agent.followup(pluginMessage(planRequestMessage()))
@@ -1241,18 +1438,20 @@ export function apply(ctx, config = {}) {
       if (!plan || plan.stage !== 'ready' || typeof plan.path !== 'string') return failure(res, 'plan-not-ready', 'Plan 尚未生成完成')
       const preset = pickRestorePreset(session, entry)
       if (preset === null) return failure(res, 'no-preset', '找不到可用于执行的权限预设，请手动切换到工作区写入后再执行')
+      const agent = getAgent(sessionId)
+      if (!agent) return failure(res, 'no-agent', '这个会话当前没有可用的 Agent', 409)
       const switched = switchToPreset(sessionId, preset)
       if (!switched.ok) return failure(res, 'mode-switch-failed', switched.message)
+      refreshAgentScope(agent)
+      try {
+        agent.followup(pluginMessage(planExecuteMessage(plan.path)))
+      } catch (error) {
+        // Keep the ready Plan and the original preset record so the user can retry.
+        return failure(res, 'send-failed', `Plan 已就绪，但发送执行消息失败：${error?.message ?? error}`, 500)
+      }
       entry.plans = planList(entry).filter(item => item.turn !== turn)
       entry.prePlanPreset = null
       store.save()
-      refreshAgentScope(getAgent(sessionId))
-      const agent = getAgent(sessionId)
-      if (agent) {
-        try { agent.followup(pluginMessage(planExecuteMessage(plan.path))) } catch (error) {
-          return failure(res, 'send-failed', `Plan 已就绪，但发送执行消息失败：${error?.message ?? error}`, 500)
-        }
-      }
       success(res, publicState(sessionId))
     },
 

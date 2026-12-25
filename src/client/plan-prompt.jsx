@@ -18,7 +18,7 @@ export function PlanPrompt({ sessionId, turnNumber, state, t }) {
     }
   }, [plan?.stage, plan?.updatedAt, sessionId, turnNumber])
 
-  if (!plan || !['prompt', 'error', 'ready'].includes(plan.stage)) return null
+  if (!plan || !['prompt', 'error', 'ready', 'generating'].includes(plan.stage)) return null
 
   const apply = (result) => {
     if (result.ok) { applySnapshot(sessionId, result.value); setError(null) }
@@ -48,6 +48,18 @@ export function PlanPrompt({ sessionId, turnNumber, state, t }) {
     const result = await api.executePlan(sessionId, turnNumber)
     setBusy(false)
     apply(result)
+  }
+
+  if (plan.stage === 'generating') {
+    return (
+      <div className="mc-plan mc-plan-generating" role="status" aria-live="polite">
+        <div className="mc-plan-top">
+          <span className="mc-plan-icon"><span className="mc-plan-dot" /></span>
+          <span className="mc-plan-lead">{t('plan.generating')}</span>
+        </div>
+        <div className="mc-plan-note">{t('plan.generatingHint')}</div>
+      </div>
+    )
   }
 
   if (plan.stage === 'ready') {

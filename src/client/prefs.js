@@ -24,7 +24,7 @@ export async function loadPrefs(force = false) {
   pending = (async () => {
     const result = await api.getPrefs()
     if (result.ok) {
-      cache = { draft: null, presets: [], inboxExpanded: false, ...(result.value ?? {}) }
+      cache = { draft: null, drafts: {}, presets: [], inboxExpanded: false, ...(result.value ?? {}) }
       emit()
     }
     return cache
@@ -35,7 +35,7 @@ export async function loadPrefs(force = false) {
 export async function patchPrefs(patch) {
   const result = await api.savePrefs(patch)
   if (result.ok) {
-    cache = { draft: null, presets: [], inboxExpanded: false, ...(result.value ?? {}) }
+    cache = { draft: null, drafts: {}, presets: [], inboxExpanded: false, ...(result.value ?? {}) }
     emit()
   }
   return result

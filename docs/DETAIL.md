@@ -15,10 +15,11 @@
 
 ## 边界
 
-- 优先回答/优先Plan 是按 Agent 的 `tools.guard` + `tools.restrict` 硬限制：白名单只有只读查询、提问、skill 与 `mission_control_report`。第三方 MCP 只读工具默认不在白名单。
+- 优先回答/优先Plan 是按 Agent 的 `tools.guard` + `tools.restrict` 硬限制：优先回答只精确禁用 `write`、`edit`、`apply_patch`；优先Plan 只保留只读查询、提问、skill 与 `mission_control_report`，其余工具隐藏。限制只在当前模式生效，切回普通权限即自动恢复，不是持续限制，不影响后续对话；第三方 MCP 只读工具在优先Plan 下默认不在白名单。
 - 模式以 `permission/preset` 上的插件值记入会话日志（不新增事件类型），可随恢复保留。
 - 任务计时以本机墙钟为准，DSH 进程不在时不会执行；重启后按已保存的绝对时间重排未触发事件。
 - 定时汇报用 `agent.steer`（下一步边界）与 `mission_control_report`，不是 `ask_user_question`，不会让 Agent 等待。
 - 执行 Plan 前恢复进入优先Plan 之前的可写预设（只读/custom 会退到 workspace-write）；无可用可写预设时会明确报错。
-- 状态和偏好保存在插件包内的 `.state/`，删除插件时一并删除；旧 profile 级状态会迁移一次并清理。
+- 状态和偏好默认保存在用户 profile 的 `mission-control/state.json`（可用 `config.stateDirectory` 覆盖），不再随插件包更新被删除；1.3.11 及更早版本的包内 `.state/state.json` 会在首次加载时单向复制迁移。写入失败会记录日志，不会静默丢失。
+- 手动「取消任务」回到已就绪（下一条普通用户消息重新计时）；定时结束显示「已到时结束」；完全权限/自动审查在插件路由上同样要求确认。
 - 完整说明与路由列表见仓库 README。

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { apply, DEFAULT_STATE_DIRECTORY, ROUTE_PREFIX, TOOL_NAME } from '../src/host/index.js'
 
-const BASE_TOOLS = ['read', 'glob', 'grep', 'web_search', 'web_fetch', 'ask_user_question', 'skill', TOOL_NAME, 'pwsh', 'write', 'edit', 'apply_patch', 'subagent', 'run_code']
+const BASE_TOOLS = ['read', 'glob', 'grep', 'web_search', 'web_fetch', 'ask_user_question', 'skill', TOOL_NAME, 'pwsh', 'write', 'edit', 'apply_patch', 'subagent', 'run_code', 'todo_write']
 const now = () => Date.now()
 const defaultFormForTest = () => ({
   presetId: null,
@@ -52,7 +52,13 @@ class FakeAgent {
     this.ctx = {
       tools: {
         guard(fn) { self._guards.push(fn); return () => { self._guards = self._guards.filter(g => g !== fn) } },
-        restrict(filter) { self._restrictions.push(filter); return () => { self._restrictions = self._restrictions.filter(r => r !== filter) } },
+        restrict(filter) {
+          self._restrictions.push(filter)
+          // DSH emits tools/change from restrict and its disposer; the plugin
+          // must ignore its own mask writes without looping.
+          ctx.emit('tools/change')
+          return () => { self._restrictions = self._restrictions.filter(r => r !== filter); ctx.emit('tools/change') }
+        },
       },
     }
   }
@@ -61,10 +67,11 @@ class FakeAgent {
   cancel(cause) { this.cancels.push(cause); this.status = 'idle' }
   guardDenies(name) { return this._guards.some(fn => Boolean(fn({ name, agent: this }))) }
   allowedNames() { return this._restrictions.at(-1)?.allow ?? null }
+  deniedNames() { return this._restrictions.at(-1)?.deny ?? null }
 }
 
-function createEnv() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mc-int-'))
+function createEnv(options = {}) {
+  const dir = options.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mc-int-'))
   const stateDirectory = path.join(dir, 'state')
   const cwd = path.join(dir, 'workspace')
   fs.mkdirSync(cwd, { recursive: true })
@@ -74,6 +81,7 @@ function createEnv() {
   const sessions = new Map()
   const agents = new Map()
   const tools = new Map()
+  let activeTools = BASE_TOOLS
   const sections = []
   const logs = []
 
@@ -94,7 +102,7 @@ function createEnv() {
     },
     tools: {
       register(tool) { tools.set(tool.name, tool); return () => tools.delete(tool.name) },
-      getAll: () => BASE_TOOLS.map(name => ({ name })),
+      getAll: () => activeTools.map(name => ({ name })),
     },
     systemPrompt: {
       getSectionOrder: () => 500,
@@ -147,10 +155,12 @@ function createEnv() {
     return value
   }
 
-  apply(ctx, { stateDirectory })
   const session = addSession()
   const agent = addAgent(session)
-  return { ctx, dir, cwd, session, agent, permission, call, tools, logs, effects, handlers }
+  if (options.beforeApply) options.beforeApply({ dir, cwd, stateDirectory })
+  apply(ctx, { stateDirectory })
+  const setTools = (names) => { activeTools = names }
+  return { ctx, dir, cwd, session, agent, permission, call, tools, logs, effects, handlers, sections, setTools }
 }
 
 test('mode routes switch permission, guard and restrict tools', async () => {
@@ -168,9 +178,12 @@ test('mode routes switch permission, guard and restrict tools', async () => {
   assert.equal(env.agent.guardDenies('pwsh'), false)
   assert.equal(env.agent.guardDenies('read'), false)
   const answerAllowed = env.agent.allowedNames()
-  assert.ok(answerAllowed.includes('read'))
-  assert.ok(answerAllowed.includes('pwsh'))
-  assert.ok(!answerAllowed.includes('write'))
+  assert.equal(answerAllowed, null)
+  const answerDenied = env.agent.deniedNames()
+  assert.deepEqual([...answerDenied].sort(), ['apply_patch', 'edit', 'write'])
+  // todo_write only updates the todo list; it must not be blocked (regex false positive).
+  assert.equal(env.agent.guardDenies('todo_write'), false)
+  assert.ok(!answerDenied.includes('todo_write'))
 
   const plan = await env.call('POST', 'mode', { sessionId: 's1', mode: 'plan-only' })
   assert.equal(plan.ok, true)
@@ -180,9 +193,13 @@ test('mode routes switch permission, guard and restrict tools', async () => {
   assert.equal(env.agent.guardDenies('write'), true)
   assert.equal(env.agent.guardDenies('read'), false)
   const allowed = env.agent.allowedNames()
-  assert.ok(allowed.includes('read'))
-  assert.ok(!allowed.includes('write'))
-  assert.ok(!allowed.includes('pwsh'))
+  assert.equal(allowed, null)
+  const planDenied = env.agent.deniedNames()
+  assert.ok(planDenied.includes('write'))
+  assert.ok(planDenied.includes('pwsh'))
+  assert.ok(planDenied.includes('todo_write'))
+  assert.ok(!planDenied.includes('read'))
+  assert.ok(!planDenied.includes('run_code'))
 
   const standard = await env.call('POST', 'mode', { sessionId: 's1', preset: 'workspace-write' })
   assert.equal(standard.ok, true)
@@ -204,8 +221,9 @@ test('task rhythm schedules a reminder, scheduled report and auto-end', async ()
     },
   })
   assert.equal(response.ok, true)
-  assert.equal(response.value.task.phase, 'armed')
-  env.session.append('user/message', userMessage('开始任务', 'u1'))
+  // Agent is already running: applying starts the round immediately.
+  assert.equal(response.value.task.phase, 'running')
+  assert.ok(response.value.task.startedAt > 0)
   assert.equal((await env.call('GET', 'state?sessionId=s1')).value.task.phase, 'running')
   await new Promise(resolve => setTimeout(resolve, 650))
   assert.ok(env.agent.steers.some(message => message.content[0].text.includes('还剩')))
@@ -214,7 +232,7 @@ test('task rhythm schedules a reminder, scheduled report and auto-end', async ()
   assert.equal(env.agent.cancels.length, 1)
   assert.equal(env.agent.cancels[0].kind, 'hook')
   const state = await env.call('GET', 'state?sessionId=s1')
-  assert.equal(state.value.task.phase, 'off')
+  assert.equal(state.value.task.phase, 'ended')
   assert.equal(state.value.task.nextEvents.length, 0)
 })
 
@@ -235,7 +253,7 @@ test('mission_control_report writes to the inbox and can be cleared', async () =
   assert.equal(empty.value.inbox.length, 0)
 })
 
-test('the first pre-step injects a before-you-act feasibility warning for an impossible deadline', async () => {
+test('the first pre-step records an infeasible difficulty and the rhythm prompt carries the warning', async () => {
   const env = createEnv()
   env.agent.status = 'running'
   await env.call('POST', 'task', {
@@ -250,26 +268,32 @@ test('the first pre-step injects a before-you-act feasibility warning for an imp
     async () => ({ kind: 'enter', messages: [] }),
   )
   assert.equal(decision.kind, 'enter')
-  assert.ok(decision.messages.some(message => message.content[0].text.includes('限时预警')))
+  // The warning is delivered through the system prompt, never as a fake user message.
+  assert.equal(decision.messages.length, 0)
   const state = await env.call('GET', 'state?sessionId=s1')
   assert.ok(state.value.task.difficulty.estimateMinutes > 2)
   assert.equal(state.value.task.difficulty.likelyInfeasible, true)
+  const rhythmSection = env.sections.find(section => section.name === 'mission-control:rhythm')
+  assert.ok(rhythmSection, 'rhythm prompt section is registered')
+  assert.match(rhythmSection.text({ agent: env.agent }), /限时预警/)
   await env.call('POST', 'task/stop', { sessionId: 's1' })
 })
 
-test('task presets, draft and inbox preference persist in host state, and default state sits in the package', async () => {
+test('task presets, draft and inbox preference persist in host state, and default state sits in the profile', async () => {
   const env = createEnv()
   const initial = await env.call('GET', 'prefs')
-  assert.deepEqual(initial.value, { draft: null, presets: [], inboxExpanded: false, dockExpanded: false })
+  assert.deepEqual(initial.value, { draft: null, drafts: {}, presets: [], inboxExpanded: false, dockExpanded: false })
   const preset = { id: 'custom:1', name: '我的慢节奏', form: defaultFormForTest() }
-  const saved = await env.call('POST', 'prefs', { presets: [preset], draft: { ...preset.form }, inboxExpanded: true, dockExpanded: true })
+  const saved = await env.call('POST', 'prefs', { presets: [preset], draft: { ...preset.form }, drafts: { s1: { ...preset.form } }, inboxExpanded: true, dockExpanded: true })
   assert.equal(saved.ok, true)
   assert.equal(saved.value.presets[0].name, '我的慢节奏')
+  assert.equal(saved.value.drafts.s1.limit.minutes, '60')
   assert.equal(saved.value.inboxExpanded, true)
   assert.equal(saved.value.dockExpanded, true)
   const again = await env.call('GET', 'prefs')
   assert.equal(again.value.presets[0].form.limit.minutes, '60')
-  assert.ok(DEFAULT_STATE_DIRECTORY.endsWith(path.join('dsh-mission-control', '.state')))
+  assert.equal(DEFAULT_STATE_DIRECTORY, path.join(process.env.DSH_PROFILE_DIR || path.join(os.homedir(), '.dsh', 'profiles', 'desktop'), 'mission-control'))
+  assert.ok(!DEFAULT_STATE_DIRECTORY.includes('node_modules'))
 })
 
 test('task rhythm pauses for a user question and resumes; natural completion stops it', async () => {
@@ -338,11 +362,12 @@ test('manual cancel during a task finishes the round and cancels the running age
   env.session.append('user/message', userMessage('开始任务', 'u1'))
   const result = await env.call('POST', 'task/cancel', { sessionId: 's1' })
   assert.equal(result.ok, true)
-  assert.equal(result.value.task.phase, 'off')
+  // Manual cancel returns the saved rhythm to ready, not off.
+  assert.equal(result.value.task.phase, 'armed')
   assert.equal(env.agent.cancels.length, 1)
   assert.equal(env.agent.cancels[0].reason, 'mission-control:manual-cancel')
   env.session.append('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })
-  assert.equal((await env.call('GET', 'state?sessionId=s1')).value.task.phase, 'off')
+  assert.equal((await env.call('GET', 'state?sessionId=s1')).value.task.phase, 'armed')
 })
 
 test('task switch turns an off rhythm back to armed and turning it off preserves the preset', async () => {
@@ -354,7 +379,8 @@ test('task switch turns an off rhythm back to armed and turning it off preserves
   assert.equal((await env.call('GET', 'state?sessionId=s1')).value.task.phase, 'off')
   assert.equal((await env.call('GET', 'state?sessionId=s1')).value.task.config.limit.minutes, 1)
   const on = await env.call('POST', 'task/toggle', { sessionId: 's1', enabled: true })
-  assert.equal(on.value.task.phase, 'armed')
+  // Agent still running: turning the switch back on starts a fresh round.
+  assert.equal(on.value.task.phase, 'running')
   const off = await env.call('POST', 'task/toggle', { sessionId: 's1', enabled: false })
   assert.equal(off.value.task.phase, 'off')
   assert.equal(off.value.task.config.limit.minutes, 1)
@@ -382,10 +408,13 @@ test('Plan-only button flow writes a Markdown file and then restores a writable 
 
   const request = await env.call('POST', 'plan/request', { sessionId: 's1', path: planDir, turn: 1 })
   assert.equal(request.ok, true)
-  assert.equal(request.value.plans.length, 0) // choosing yes consumes this prompt immediately
+  // Choosing yes keeps a visible "generating" row until the new answer arrives.
+  assert.equal(request.value.plans.length, 1)
+  assert.equal(request.value.plans[0].stage, 'generating')
   assert.equal(env.agent.followups.length, 1)
   assert.match(env.agent.followups[0].content[0].text, /详细/)
 
+  env.session.append('turn/start', { turn: 2 })
   env.session.append('assistant/message', {
     turn: 2, step: 1, stream: [],
     message: { id: 'a2', role: 'assistant', source: { kind: 'model', provider: 'x', model: 'y' }, content: [{ type: 'text', text: '# 测试计划\n\n1. 第一步' }] },
@@ -405,4 +434,107 @@ test('Plan-only button flow writes a Markdown file and then restores a writable 
   assert.equal(env.permission.current(), 'workspace-write')
   assert.equal(env.agent.guardDenies('write'), false)
   assert.ok(env.agent.followups.some(message => message.content[0].text.includes('测试计划')))
+})
+
+test('danger-full-access and auto require an explicit risk confirmation on the mode route', async () => {
+  const env = createEnv()
+  const denied = await env.call('POST', 'mode', { sessionId: 's1', preset: 'danger-full-access' })
+  assert.equal(denied.ok, false)
+  assert.equal(denied.code, 'confirmation-required')
+  assert.equal(env.permission.current(), 'workspace-write')
+  const autoDenied = await env.call('POST', 'mode', { sessionId: 's1', preset: 'auto' })
+  assert.equal(autoDenied.ok, false)
+  const accepted = await env.call('POST', 'mode', { sessionId: 's1', preset: 'danger-full-access', confirmed: true })
+  assert.equal(accepted.ok, true)
+  assert.equal(env.permission.current(), 'danger-full-access')
+})
+
+test('leaving plan-only for answer-only undoes the read-only preset but keeps the file guard', async () => {
+  const env = createEnv()
+  await env.call('POST', 'mode', { sessionId: 's1', mode: 'plan-only' })
+  assert.equal(env.permission.current(), 'read-only')
+  await env.call('POST', 'mode', { sessionId: 's1', mode: 'answer-only' })
+  assert.equal(env.permission.current(), 'workspace-write')
+  assert.equal(env.agent.guardDenies('write'), true)
+  assert.equal(env.agent.guardDenies('pwsh'), false)
+})
+
+test('the new-conversation placeholder can toggle its armed rhythm', async () => {
+  const env = createEnv()
+  await env.call('POST', 'task', { sessionId: '__new_conversation__', config: { limit: { mode: 'duration', minutes: 1 } } })
+  const off = await env.call('POST', 'task/toggle', { sessionId: '__new_conversation__', enabled: false })
+  assert.equal(off.ok, true)
+  assert.equal(off.value.task.phase, 'off')
+  const on = await env.call('POST', 'task/toggle', { sessionId: '__new_conversation__', enabled: true })
+  assert.equal(on.ok, true)
+  assert.equal(on.value.task.phase, 'armed')
+  await env.call('POST', 'task/stop', { sessionId: '__new_conversation__' })
+})
+
+test('per-session drafts merge instead of wiping other sessions', async () => {
+  const env = createEnv()
+  const first = await env.call('POST', 'prefs', { drafts: { s1: { limit: 1 }, s2: { limit: 2 } } })
+  assert.equal(first.ok, true)
+  assert.equal(first.value.drafts.s1.limit, 1)
+  assert.equal(first.value.drafts.s2.limit, 2)
+  const second = await env.call('POST', 'prefs', { drafts: { s2: null } })
+  assert.equal(second.ok, true)
+  assert.equal(second.value.drafts.s1.limit, 1)
+  assert.equal(Object.hasOwn(second.value.drafts, 's2'), false)
+})
+
+test('a running task keeps its absolute schedule across a restart and skips overdue events', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-mc-int-'))
+  const stateDirectory = path.join(dir, 'state')
+  fs.mkdirSync(stateDirectory, { recursive: true })
+  const now = Date.now()
+  const saved = {
+    version: 1,
+    preferences: {},
+    sessions: {
+      s1: {
+        task: {
+          config: { limit: { mode: 'duration', minutes: 60 }, reminders: [], end: null, report: null },
+          phase: 'running',
+          startedAt: now - 1000,
+          deadlineAt: now + 3_600_000,
+          endAt: null,
+          events: [
+            { id: 'limit', kind: 'limit', at: now + 3_600_000, label: '限时到点提醒', status: 'pending' },
+            { id: 'reminder:0', kind: 'reminder', at: now - 5000, label: '旧提醒', status: 'pending' },
+          ],
+        },
+      },
+    },
+  }
+  fs.writeFileSync(path.join(stateDirectory, 'state.json'), JSON.stringify(saved))
+  const env = createEnv({ dir })
+  const state = await env.call('GET', 'state?sessionId=s1')
+  assert.equal(state.value.task.phase, 'running')
+  assert.equal(state.value.task.deadlineAt, now + 3_600_000)
+  assert.deepEqual(state.value.task.nextEvents.map(event => event.id), ['limit'])
+  await env.call('POST', 'task/stop', { sessionId: 's1' })
+})
+
+test('tools/change rebuilds the mode deny list after an Agent preset adds tools', async () => {
+  const env = createEnv()
+  await env.call('POST', 'mode', { sessionId: 's1', mode: 'plan-only' })
+  assert.ok(!env.agent.deniedNames().includes('mcp_new'))
+
+  env.setTools([...BASE_TOOLS, 'mcp_new'])
+  env.ctx.emit('tools/change')
+  await Promise.resolve()
+  await Promise.resolve()
+
+  assert.ok(env.agent.deniedNames().includes('mcp_new'))
+  assert.equal(env.agent.guardDenies('mcp_new'), true)
+  assert.equal(env.agent.guardDenies('read'), false)
+
+  await env.call('POST', 'mode', { sessionId: 's1', mode: 'answer-only' })
+  assert.deepEqual([...env.agent.deniedNames()].sort(), ['apply_patch', 'edit', 'write'])
+  assert.equal(env.agent.guardDenies('mcp_new'), false)
+
+  await env.call('POST', 'mode', { sessionId: 's1', preset: 'workspace-write' })
+  assert.equal(env.agent.deniedNames(), null)
+  assert.equal(env.agent.guardDenies('write'), false)
 })

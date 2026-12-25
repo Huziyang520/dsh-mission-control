@@ -2,13 +2,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const defaultPreferences = () => ({ draft: null, presets: [], inboxExpanded: false, dockExpanded: false })
+const defaultPreferences = () => ({ draft: null, drafts: {}, presets: [], inboxExpanded: false, dockExpanded: false })
 const EMPTY = () => ({ version: 1, sessions: {}, preferences: defaultPreferences() })
 
-export function createStateStore(directory) {
+export function createStateStore(directory, options = {}) {
   const file = path.join(directory, 'state.json')
   let data = EMPTY()
   let closed = false
+  let lastError = null
 
   function load() {
     try {
@@ -29,15 +30,21 @@ export function createStateStore(directory) {
   }
 
   function save() {
-    if (closed) return
+    if (closed) return false
     try {
       fs.mkdirSync(directory, { recursive: true })
       const temporary = `${file}.${process.pid}.tmp`
       fs.writeFileSync(temporary, JSON.stringify(data), 'utf8')
       fs.renameSync(temporary, file)
-    } catch {
+      lastError = null
+      return true
+    } catch (error) {
       // State persistence failure must not take down a live turn. The in-memory
-      // copy remains authoritative for this process; the UI route still answers.
+      // copy remains authoritative for this process; report the failure so the
+      // host can log it instead of silently claiming the state was persisted.
+      lastError = error
+      try { options.onError?.(error) } catch { /* logger failure is not fatal */ }
+      return false
     }
   }
 
@@ -66,5 +73,9 @@ export function createStateStore(directory) {
 
   function close() { closed = true }
 
-  return { load, save, forSession, preferences, all, close, file, directory }
+  return {
+    load, save, forSession, preferences, all, close,
+    get lastError() { return lastError },
+    file, directory,
+  }
 }

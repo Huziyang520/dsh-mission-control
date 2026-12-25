@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.12 — 2026-12-25
+
+- **限制是临时的**：优先回答/优先Plan 的模式提示词明确说明「当前会话权限下部分工具被临时限制，切回普通权限后自动恢复，不影响后续对话」。
+- 优先回答：移除 `/(?:^|_)(?:write|edit|patch)(?:_|$)/i` 正则，只精确禁用 `write` / `edit` / `apply_patch`，不再误伤 `todo_write` 等工具；`restrict` 改为 `{ deny }` 列表并跳过保留入口 `run_code`。
+- Agent 预设切换：监听 `tools/change`，在预设重新装配或新工具注册后重建各 Agent 的 deny 名单，新带入的非白名单工具也会被隐藏；忽略本插件自己 `restrict` 触发的变更，避免刷新循环。
+- 任务节奏：Agent 运行中应用配置立即开始计时；手动取消回到 `armed`，定时结束进入 `ended`，自然完成/关闭开关进入 `off`；重启后 `running` 任务保留已保存的绝对时间并重排未触发事件，过期事件仅在 Agent 确实有打开的 turn 时触发；`user-questions/request` 改为计数式暂停。
+- 状态存储：默认目录迁回 `$DSH_PROFILE_DIR/mission-control`（不再放可被更新删除的插件包 `.state`），旧包内状态首次加载时单向复制；`save()` 返回布尔值并上报错误，不再静默吞掉写盘失败；偏好新增按会话隔离的 `drafts`。
+- Plan：生成中保留可见的「正在生成详细 Plan…」行；只在 `turn/start` 绑定的轮次正常 `completed` 时才写文件，被中止/报错/重启中断给出失败提示且不落盘；执行 Plan 时若发送执行消息失败不再先删掉 Plan 与权限记录；退出 Plan-only 到 Answer-only 会撤销只读预设并保留文件 guard。
+- 模式：`POST mode` 对 `danger-full-access` / `auto` 要求 `confirmed: true`（客户端确认弹窗已带上）；使用内建 `/permission` 退出特殊模式时清理 `plans` / `pendingPlan` / `prePlanPreset`；避免重复追加 `permission/preset`；新增模式缓存。
+- 汇报回退：处理过一条 assistant 消息后即结算 `pendingReportAt`，暂停时清空，避免把后续无关文本或重启后的内容当作汇报；插件消息带 `origin: 'mission-control'` 标记，重启后仍能与真实用户消息区分。
+- 限时预警改为由系统提示呈现，不再以 `source.kind:'user'` 注入对话冒充用户消息。
+- 任务面板：应用前立即保存草稿（不再丢失 300ms 防抖内的最后编辑）；自定义预设保存/更新/删除失败和任务节奏开关失败都会显示错误；修正英文 `permission.planOnly.desc` 文案。
+- 测试新增运行中即时计时、重启恢复、`todo_write` 不被误禁、确认参数、占位会话开关、按会话草稿合并等回归用例。
+
 ## 1.3.11 — 2026-12-24
 
 - 任务限时 is a reminder, not a hard constraint: the rhythm prompt / 限时预警 / 到点提醒 / panel hint no longer demand the model stop or sacrifice quality for the deadline. 定时结束 (`agent.cancel`) remains the only forced stop.

@@ -8,9 +8,11 @@ import {
 } from './task-form.js'
 import { CloseIcon, MissionIcon, PlusIcon, TrashIcon } from './icons.jsx'
 
-function initialForm(prefs, state) {
-  if (prefs?.draft) {
-    try { if (formToConfig(prefs.draft).ok) return prefs.draft } catch { /* fall through */ }
+function initialForm(prefs, state, sessionId) {
+  const perSession = prefs?.drafts && typeof prefs.drafts === 'object' ? prefs.drafts[sessionId] : null
+  const draft = perSession ?? prefs?.draft
+  if (draft) {
+    try { if (formToConfig(draft).ok) return draft } catch { /* fall through */ }
   }
   if (state?.task?.config) {
     try { const fromConfig = formFromConfig(state.task.config); if (fromConfig) return fromConfig } catch { /* fall through */ }
@@ -68,16 +70,16 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
 
   useEffect(() => {
     if (hydrated || prefs === null) return
-    setForm(initialForm(prefs, state))
+    setForm(initialForm(prefs, state, sessionId))
     setCustomPresets((prefs.presets ?? []).filter(validCustomPreset))
     setHydrated(true)
-  }, [prefs, hydrated, state])
+  }, [prefs, hydrated, state, sessionId])
 
   useEffect(() => {
     if (!hydrated) return undefined
-    const timer = setTimeout(() => { void patchPrefs({ draft: form }) }, 300)
+    const timer = setTimeout(() => { void patchPrefs({ drafts: { [sessionId]: form } }) }, 300)
     return () => clearTimeout(timer)
-  }, [form, hydrated])
+  }, [form, hydrated, sessionId])
 
   useEffect(() => {
     if (dragged === null && prefs?.panelPosition) setDragged(prefs.panelPosition)
@@ -101,6 +103,9 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
     const result = await api.setTask(sessionId, built.config)
     setBusy(false)
     if (result.ok) {
+      // Persist the applied form before closing so the debounce is never lost
+      // and reopening this session restores exactly what was applied.
+      void patchPrefs({ drafts: { [sessionId]: form } })
       applySnapshot(sessionId, result.value)
       setFeedback({ kind: 'ok', text: result.value.task === null ? t('panel.stopped') : (result.value.task.phase === 'armed' ? t('panel.appliedArmed') : t('panel.saved')) })
       onClose()
@@ -145,7 +150,9 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
     setForm(previous => ({ ...previous, presetId: preset.id }))
     setShowPresetSave(false)
     void patchPrefs({ presets: next }).then((result) => {
-      if (result.ok) setPresetFeedback({ kind: 'ok', text: t('panel.preset.saveOk') })
+      setPresetFeedback(result.ok
+        ? { kind: 'ok', text: t('panel.preset.saveOk') }
+        : { kind: 'bad', text: t('panel.error', { message: result.message }) })
     })
   }
 
@@ -153,7 +160,9 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
     const next = customPresets.filter(preset => preset.id !== id)
     setCustomPresets(next)
     setForm(previous => previous.presetId === id ? { ...previous, presetId: null } : previous)
-    void patchPrefs({ presets: next })
+    void patchPrefs({ presets: next }).then((result) => {
+      if (!result.ok) setPresetFeedback({ kind: 'bad', text: t('panel.error', { message: result.message }) })
+    })
   }
 
   // Save edits back to the selected custom preset (the old flow only had
@@ -166,7 +175,9 @@ export function TaskPanel({ sessionId, state, t, anchorRect, onClose }) {
     const next = customPresets.map(preset => preset.id === current.id ? { ...preset, form: frozen.form } : preset)
     setCustomPresets(next)
     setPresetFeedback({ kind: 'ok', text: t('panel.preset.updated') })
-    void patchPrefs({ presets: next })
+    void patchPrefs({ presets: next }).then((result) => {
+      if (!result.ok) setPresetFeedback({ kind: 'bad', text: t('panel.error', { message: result.message }) })
+    })
   }
   const selectedCustomPreset = customPresets.find(preset => preset.id === form.presetId) ?? null
 

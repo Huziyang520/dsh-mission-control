@@ -135,11 +135,11 @@ export function PermissionControl({ ctx, sessionId, locked, useProjection, t }) 
     }
   }
 
-  const pickBuiltin = async (value) => {
+  const pickBuiltin = async (value, confirmed = false) => {
     if (busy) return
     setBusy(value)
     setError(null)
-    const result = await api.mode(sessionId, { preset: value })
+    const result = await api.mode(sessionId, confirmed ? { preset: value, confirmed: true } : { preset: value })
     setBusy(null)
     if (result.ok) {
       applySnapshot(sessionId, result.value)
@@ -218,7 +218,7 @@ export function PermissionControl({ ctx, sessionId, locked, useProjection, t }) 
         <div className="mc-modal-actions">
           <button type="button" className="mc-btn" onClick={() => setConfirmation(null)}>{t('permission.confirm.cancel')}</button>
           <button type="button" className="mc-btn mc-btn-primary" disabled={!acknowledged || Boolean(busy)}
-            onClick={() => { const value = confirmation; setConfirmation(null); void pickBuiltin(value) }}>
+            onClick={() => { const value = confirmation; setConfirmation(null); void pickBuiltin(value, true) }}>
             {t('permission.confirm.enable')}
           </button>
         </div>

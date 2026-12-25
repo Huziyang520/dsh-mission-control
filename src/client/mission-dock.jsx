@@ -168,6 +168,7 @@ function MissionForSession({ sessionId, t }) {
   const [canceling, setCanceling] = useState(false)
   const [cancelError, setCancelError] = useState(null)
   const [toggling, setToggling] = useState(false)
+  const [toggleError, setToggleError] = useState(null)
   const [dragBottom, setDragBottom] = useState(null)
   const dragRef = useRef(null)
   const dragMoved = useRef(false)
@@ -198,6 +199,7 @@ function MissionForSession({ sessionId, t }) {
     if (canceling) return
     setCanceling(true)
     setCancelError(null)
+    setToggleError(null)
     const result = await api.cancelTask(sessionId)
     setCanceling(false)
     if (result.ok) applySnapshot(sessionId, result.value)
@@ -207,9 +209,11 @@ function MissionForSession({ sessionId, t }) {
   const toggleTask = async () => {
     if (toggling || !canToggle) return
     setToggling(true)
+    setToggleError(null)
     const result = await api.toggleTask(sessionId, !switchOn)
     setToggling(false)
     if (result.ok) applySnapshot(sessionId, result.value)
+    else setToggleError(result.message)
   }
 
   const startDockDrag = (event) => {
@@ -304,6 +308,7 @@ function MissionForSession({ sessionId, t }) {
               </button>
             )}
             {cancelError !== null && <div className="mc-edge-error" role="status">{t('mc.cancelFailed', { message: cancelError })}</div>}
+            {toggleError !== null && <div className="mc-edge-error" role="status">{t('mc.toggleFailed', { message: toggleError })}</div>}
             <button type="button" className={`mc-trigger mc-edge-configure${open ? ' mc-open' : ''}`} aria-expanded={open}
               aria-label={t('mc.configure')} title={t('mc.configure')}
               onClick={event => {
